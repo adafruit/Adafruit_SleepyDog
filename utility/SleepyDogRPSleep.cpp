@@ -143,7 +143,7 @@ void SleepyDogRPSleep::keepRunning(uint32_t mask) { _keepRunning = mask; }
 /*!
     @brief  What this chip and core can do.
     @return SLEEPYDOG_CAP_* bits OR-ed together, 0 if sleep is unavailable
-            (core < 6.4.0, TinyUSB host mode, FreeRTOS).
+            (core < 6.4.0, TinyUSB host mode on core < 6.5.0, FreeRTOS).
 */
 /**************************************************************************/
 uint32_t SleepyDogRPSleep::sleepCapabilities() {

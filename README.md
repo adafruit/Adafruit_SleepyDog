@@ -19,7 +19,7 @@ Arduino library to use the watchdog timer for system reset. Also provides  simpl
 
 ## Low-power sleep on RP2040 / RP2350 (Pico, Pico W, Pico 2, Pico 2 W)
 
-Needs the [arduino-pico](https://github.com/earlephilhower/arduino-pico) core **6.4.0 or newer**; SleepyDog builds on its `LowPower` library. On older cores, in Adafruit TinyUSB **host**-mode builds, and with FreeRTOS, the sleep methods return an error and `sleepCapabilities()` returns 0. `Watchdog.enable()`, `reset()`, `disable()` and `sleep(ms)` work everywhere.
+Needs the [arduino-pico](https://github.com/earlephilhower/arduino-pico) core **6.4.0 or newer**; SleepyDog builds on its `LowPower` library. Adafruit TinyUSB **host**-mode builds need **6.5.0 or newer**. On older cores and with FreeRTOS, the sleep methods return an error and `sleepCapabilities()` returns 0. `Watchdog.enable()`, `reset()`, `disable()` and `sleep(ms)` work everywhere.
 
 | | RP2040 (Pico, Pico W) | RP2350 (Pico 2, Pico 2 W) |
 |---|---|---|
@@ -100,6 +100,10 @@ From the arduino-pico [WiFi docs](https://github.com/earlephilhower/arduino-pico
 * A board in deep sleep cannot be reflashed until it wakes or is reset (RUN / BOOTSEL).
 
 **Adafruit TinyUSB.** Repeated dormant cycles that resume in place (the legacy `goToSleepUntil(ms, true)` and `goToSleepUntilPin()`) need Adafruit TinyUSB **3.8.0** or newer; 3.7.7, bundled with core 6.4.0, panics on the 3rd wake. Deep sleep reboots after every wake, so it is not affected.
+
+**USB host** (Adafruit TinyUSB host mode, or a Pico-PIO-USB host on core 1). Sleep pauses core 1 and the host stack, so a device that is unplugged, swapped or reset while the board sleeps is not noticed after the wake.
+* Stop the host before sleeping and start it again after the wake: `USBHost.end()` before, `USBHost.begin()` after, called from the code that runs `USBHost.task()`.
+* That API is coming in Adafruit TinyUSB (adafruit/Adafruit_TinyUSB_Arduino#634); it is not in a release yet.
 
 **Feather RP2040 USB Host.** After a dormant wake, a device on the PIO-USB host port is only detected again if the sketch switches the USB-A 5 V supply (GPIO 18) off for about 300 ms.
 

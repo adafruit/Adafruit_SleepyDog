@@ -26,11 +26,11 @@ jobs:
           - picow_rp2350_tinyusb
           - feather_rp2040
           - feather_rp2350
-          # No *_tinyusb_host targets: stock core 6.4.0 cannot link TinyUSB
-          # host mode at all (libpico's TinyUSB objects collide with Adafruit
-          # TinyUSB, even for BasicUsage, which then uses no LowPower; see
-          # earlephilhower/arduino-pico#3639). Add them back once a core with
-          # that fix (and LowPower's weak tud_* stubs) is released.
+          # TinyUSB host mode links with LowPower from core 6.5.0
+          # (earlephilhower/arduino-pico#3639, #3644)
+          - pico_rp2040_tinyusb_host
+          - pico_rp2350_tinyusb_host
+          - picow_rp2350_tinyusb_host
 
     steps:
     - uses: actions/setup-python@v4
@@ -46,14 +46,16 @@ jobs:
     - name: pre-install
       run: bash ci/actions_install.sh
 
-    - name: Install rp2040 core (must be >= 6.4.0)
+    - name: Install rp2040 core (>= 6.4.0, host mode >= 6.5.0)
       run: |
         arduino-cli core update-index --additional-urls "$RP2040_INDEX"
         arduino-cli core install rp2040:rp2040 --additional-urls "$RP2040_INDEX"
         ver=$(arduino-cli core list | awk '$1=="rp2040:rp2040"{print $2}')
         echo "rp2040:rp2040 core version: $ver"
-        if [ "$(printf '%s\n' 6.4.0 "$ver" | sort -V | head -n1)" != "6.4.0" ]; then
-          echo "::error::rp2040:rp2040 core $ver is older than 6.4.0 (no LowPower library)"
+        need=6.4.0
+        case "${{ matrix.platform }}" in *tinyusb_host) need=6.5.0 ;; esac
+        if [ "$(printf '%s\n' "$need" "$ver" | sort -V | head -n1)" != "$need" ]; then
+          echo "::error::rp2040:rp2040 core $ver is older than $need"
           exit 1
         fi
 

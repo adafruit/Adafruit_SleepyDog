@@ -7,7 +7,7 @@
  * WatchdogRP2040 and WatchdogRP2350 classes.
  *
  * Needs arduino-pico >= 6.4.0 (LowPower library). On older cores, and in
- * Adafruit TinyUSB host-mode builds, every sleep returns
+ * Adafruit TinyUSB host-mode builds on cores before 6.5.0, every sleep returns
  * SLEEPYDOG_ERR_UNSUPPORTED and sleepCapabilities() is 0.
  *
  * Adafruit invests time and resources providing this open source code,

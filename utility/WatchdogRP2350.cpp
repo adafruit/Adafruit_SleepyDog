@@ -58,7 +58,8 @@ void WatchdogRP2350::disable() {
             resumes where it stopped, RAM and pins kept). A watchdog
             enabled with enable() is paused for the sleep and re-armed with
             the same timeout afterwards. On older cores, with FreeRTOS or in
-            TinyUSB host-mode builds it falls back to sleep_ms().
+            TinyUSB host-mode builds on cores before 6.5.0 it falls back to
+            sleep_ms().
     @param    maxPeriodMS
               Time to sleep the RP2350, in millis. 0 returns at once.
     @return The period (in milliseconds) that the hardware was asleep, 0 if
@@ -177,7 +178,7 @@ void WatchdogRP2350::goToSleepUntilPin(uint gpio_pin, bool edge, bool high) {
     _cb_wake();
 }
 
-#else // !SLEEPYDOG_RP_LOWPOWER: vendored pico_sleep (core < 6.4.0, host mode)
+#else // !SLEEPYDOG_RP_LOWPOWER: vendored pico_sleep (see SleepyDogRPGate.h)
 
 /**************************************************************************/
 /*!

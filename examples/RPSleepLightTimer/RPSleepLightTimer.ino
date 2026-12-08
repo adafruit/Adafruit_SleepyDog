@@ -47,7 +47,7 @@ void setup() {
 
   if (!(Watchdog.sleepCapabilities() & SLEEPYDOG_CAP_LIGHT_TIMER)) {
     Serial.println("Light sleep is not available: needs arduino-pico >= "
-                   "6.4.0 (and not the TinyUSB host stack)");
+                   "6.4.0 (6.5.0 with the TinyUSB host stack)");
   }
 
   int countdownMS = Watchdog.enable(8000);

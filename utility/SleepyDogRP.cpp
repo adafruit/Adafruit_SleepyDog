@@ -528,7 +528,7 @@ int sleepydog_rp_legacy_dormant(int pin, PinStatus mode, uint32_t ms) {
   return rc;
 }
 
-#else // !SLEEPYDOG_RP_LOWPOWER: core < 6.4.0 or TinyUSB host mode
+#else // !SLEEPYDOG_RP_LOWPOWER: core < 6.4.0, or TinyUSB host < 6.5.0
 
 /**************************************************************************/
 /*!

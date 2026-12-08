@@ -20,7 +20,7 @@
 #include <hardware/watchdog.h>
 #include <pico/time.h>
 #if !SLEEPYDOG_RP_LOWPOWER
-// vendored pico_sleep, only for cores without LowPower (or host mode)
+// vendored pico_sleep, only when the LowPower engine is off (SleepyDogRPGate.h)
 #include "pico/aon_timer.h"
 #include "pico_sleep/include/pico/sleep.h"
 #endif
