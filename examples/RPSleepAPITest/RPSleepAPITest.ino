@@ -11,6 +11,9 @@
 #include <Adafruit_TinyUSB.h>
 #endif
 
+#if !defined(SLEEPYDOG_RP_SLEEP_API) || SLEEPYDOG_RP_SLEEP_API < 1
+#error "SLEEPYDOG_RP_SLEEP_API missing: this SleepyDog has no RP sleep API"
+#endif
 #if !SLEEPYDOG_RP_LOWPOWER
 #error "SleepyDog RP sleep engine not built (needs arduino-pico >= 6.4.0)"
 #endif

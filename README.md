@@ -55,6 +55,8 @@ Watchdog.deepSleepUntilPin(2, FALLING, SLEEPYDOG_PULL_UP);
 * `mode` is `LOW` / `HIGH` (a level: returns at once if the pin is already there) or `RISING` / `FALLING` (an edge).
 * `pull` is `SLEEPYDOG_PULL_KEEP` (leave as configured), `_NONE`, `_UP` or `_DOWN`.
 
+Code that must also build with older SleepyDog releases can test `#if defined(SLEEPYDOG_RP_SLEEP_API)`; it is defined in every arduino-pico build of this version (value 1, bumped when the API changes). Use `sleepCapabilities()` to find out at run time whether sleep is available.
+
 Setters for options that apply to every following sleep:
 
 | setter | default | meaning |

@@ -21,6 +21,14 @@
 
 #include "SleepyDogRP.h"
 
+/*! Version of this RP2040 / RP2350 sleep API, bumped when it changes.
+ * Defined in every arduino-pico build of this SleepyDog, so code that must
+ * also build with older SleepyDog releases can test
+ * #if defined(SLEEPYDOG_RP_SLEEP_API). The methods exist even when the
+ * LowPower engine is not built (see SleepyDogRPGate.h); they then return
+ * SLEEPYDOG_ERR_UNSUPPORTED and sleepCapabilities() is 0. */
+#define SLEEPYDOG_RP_SLEEP_API 1
+
 /**************************************************************************/
 /*!
     @brief  RP2040 / RP2350 sleep API (one method per mode), inherited by the
