@@ -119,7 +119,8 @@ void SleepyDogWakeSetup::clearWakePins() {
             is reported here. Does not sleep.
 
             RP2040 deep sleep: pins only, it has no timer.
-            RP2350 deep sleep: at most 4 pins, timer at least 10 ms.
+            RP2350 deep sleep: at most 4 pins, timer at least 10 ms. RISING
+            can't be used with a pull-up, nor FALLING with a pull-down.
     @param  mode
             SLEEPYDOG_LIGHT: startSleep() returns after the wake.
             SLEEPYDOG_DEEP: the board restarts on wake, setup() runs again.
@@ -188,6 +189,9 @@ const char *sleepydog_error_string(int rc) {
            "it returns 0";
   case SLEEPYDOG_ERR_PIN_ACTIVE:
     return "a wake pin is already at its wake level";
+  case SLEEPYDOG_ERR_IDLE_EDGE:
+    return "RP2350 deep sleep: RISING needs a pin that idles low, FALLING one "
+           "that idles high";
 #if defined(ARDUINO_ARCH_RP2040)
   case PICO_ERROR_NOT_PERMITTED:
     return "not permitted (LowPower does not support FreeRTOS)";

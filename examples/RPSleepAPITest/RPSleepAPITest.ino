@@ -83,6 +83,7 @@ void apiTest() {
                         SLEEPYDOG_ERR_NO_PULL,
                         SLEEPYDOG_ERR_NOT_ENABLED,
                         SLEEPYDOG_ERR_PIN_ACTIVE,
+                        SLEEPYDOG_ERR_IDLE_EDGE,
                         SLEEPYDOG_LIGHT_ONLY};
   for (int e : errors) {
     sink = Watchdog.sleepErrorString(e)[0];

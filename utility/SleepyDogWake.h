@@ -106,8 +106,11 @@ enum SleepyDogError {
   SLEEPYDOG_ERR_LEVEL_ONLY = -110,    ///< ESP32: wake on LOW or HIGH only
   SLEEPYDOG_ERR_NO_PULL = -111,       ///< ESP32 GPIO 34-39 have no pulls
   SLEEPYDOG_ERR_NOT_ENABLED = -112,   ///< enableWakeup() first
-  SLEEPYDOG_ERR_PIN_ACTIVE = -113     ///< RP2350 deep sleep: a LOW / HIGH wake
-                                      ///< pin is already at its wake level
+  /*! RP2350 deep sleep: a wake pin is already at its wake level */
+  SLEEPYDOG_ERR_PIN_ACTIVE = -113,
+  /*! RP2350 deep sleep: RISING needs a pin that idles low, FALLING one that
+   * idles high */
+  SLEEPYDOG_ERR_IDLE_EDGE = -114
 };
 
 /*! A set of wake pins: one GPIO bit mask per condition. */

@@ -22,16 +22,21 @@ struct WakePin {
 
 // Which pins can wake a deep sleep depends on the chip, see addWakePin()
 #if defined(ARDUINO_ADAFRUIT_FRUITJAM_RP2350)
-// Button 1 is also the BOOT button: held down while the board restarts, it
-// starts the bootloader instead of the sketch. So wake when it is let go.
 const WakePin wakePins[] = {
-    {PIN_BUTTON1, RISING}, {PIN_BUTTON2, LOW}, {PIN_BUTTON3, LOW}};
+    {PIN_BUTTON2, LOW}, {PIN_BUTTON3, LOW}, {PIN_BUTTON1, LOW}};
+// Button 1 is also the BOOT button: it wakes a deep sleep too, but is still
+// held down when the board restarts, which starts the bootloader. Leave it out.
+const int numWakePins = SLEEP_MODE == SLEEPYDOG_DEEP ? 2 : 3;
+#define NUM_WAKE_PINS_SET
 #elif defined(CONFIG_IDF_TARGET_ESP32)
 const WakePin wakePins[] = {{4, LOW}, {14, LOW}, {27, LOW}};
 #elif defined(CONFIG_IDF_TARGET_ESP32H2)
 const WakePin wakePins[] = {{10, LOW}, {11, LOW}, {12, LOW}};
 #else
 const WakePin wakePins[] = {{2, LOW}, {3, LOW}, {4, LOW}};
+#endif
+#ifndef NUM_WAKE_PINS_SET
+const int numWakePins = sizeof(wakePins) / sizeof(wakePins[0]);
 #endif
 
 // RP2040 deep sleep has no timer
@@ -79,8 +84,8 @@ void setup() {
   Serial.println("\nAdafruit SleepyDog multi-pin wake");
   printWakeReason(); // after a deep sleep
 
-  for (const WakePin &w : wakePins) {
-    Watchdog.addWakePin(w.pin, w.when, SLEEPYDOG_PULL_UP);
+  for (int i = 0; i < numWakePins; i++) {
+    Watchdog.addWakePin(wakePins[i].pin, wakePins[i].when, SLEEPYDOG_PULL_UP);
   }
   // Reports anything this chip can't do, also in the addWakePin() calls above
   int rc = Watchdog.enableWakeup(SLEEP_MODE, wakeMs);
@@ -95,8 +100,8 @@ void setup() {
 
 void loop() {
   // A button that is still down would end the sleep at once
-  for (const WakePin &w : wakePins) {
-    while (digitalRead(w.pin) == LOW) {
+  for (int i = 0; i < numWakePins; i++) {
+    while (digitalRead(wakePins[i].pin) == LOW) {
       delay(10);
     }
   }

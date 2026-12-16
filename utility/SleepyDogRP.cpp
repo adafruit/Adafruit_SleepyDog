@@ -16,6 +16,7 @@
 #include <hardware/gpio.h>
 #include <hardware/irq.h>
 #include <hardware/structs/watchdog.h>
+#include <hardware/sync.h>
 #include <hardware/watchdog.h>
 #include <pico/error.h>
 #include <pico/time.h>
@@ -99,6 +100,8 @@ int sleepydog_rp_wake_reason(uint32_t *sleptMs, uint64_t *pins) {
 #define SD_REC_ARMED 0x1u
 #define SD_REC_PIN 0x2u
 #define SD_REC_TIMER 0x4u
+#define SD_REC_EARLY 0x8u // woken while going to sleep: cause in bits 8..14
+#define SD_REC_CAUSE_SHIFT 8
 #define SD_WDT_MAX_MS 16777
 #else
 #define SD_WDT_MAX_MS 8388
@@ -148,7 +151,11 @@ static uint32_t sdEvent(const SleepyDogPins &p, uint pin) {
 
 // LowPower never touches the hardware watchdog: stop it for the sleep...
 static bool sdWdtPause(void) {
-  const bool on = (watchdog_hw->ctrl & WATCHDOG_CTRL_ENABLE_BITS) != 0;
+  // ENABLE stays set after a watchdog reboot (flashing a UF2 ends in one), with
+  // the count at 0: that watchdog is not running
+  const uint32_t ctrl = watchdog_hw->ctrl;
+  const bool on =
+      (ctrl & WATCHDOG_CTRL_ENABLE_BITS) && (ctrl & WATCHDOG_CTRL_TIME_BITS);
   if (on) {
     watchdog_disable();
   }
@@ -199,6 +206,16 @@ int sleepydog_check_sleep(bool deep, uint32_t ms, const SleepyDogPins &pins) {
     }
     if (ms && ms < PICO_LOW_POWER_MIN_PSTATE_TIME_MS) {
       return SLEEPYDOG_ERR_TOO_SHORT;
+    }
+    // An edge wake fires as soon as it is armed if the pin is already past the
+    // edge, so RISING can't work on a pin that idles high, nor FALLING on one
+    // that idles low
+    for (uint64_t m = pins.rise | pins.fall; m; m &= m - 1) {
+      const uint pin = sdFirstPin(m);
+      if ((pins.rise >> pin) & 1 ? gpio_is_pulled_up(pin)
+                                 : gpio_is_pulled_down(pin)) {
+        return SLEEPYDOG_ERR_IDLE_EDGE;
+      }
     }
 #else
     // RP2040 deep sleep wakes on pins only: a timed dormant needs an external
@@ -353,9 +370,11 @@ static int sdLight(const SleepyDogRPRequest &r) {
 static int sdDeepRP2350(const SleepyDogRPRequest &r) {
   const uint64_t pins = r.pins.all();
   const bool timer = r.durationMs > 0;
-  // A wake that is already pending makes the chip refuse to power down, after
-  // the SDK has switched the clocks and disabled interrupts: refuse it here
-  if ((gpio_get_all64() & r.pins.high) || (~gpio_get_all64() & r.pins.low)) {
+  // Levels and edges alike: with the pin already there the wake fires as soon
+  // as it is armed, and the chip then refuses to power down
+  const uint64_t levels = gpio_get_all64();
+  if ((levels & (r.pins.high | r.pins.rise)) ||
+      (~levels & (r.pins.low | r.pins.fall))) {
     sdSetResult(SLEEPYDOG_ERR_PIN_ACTIVE, SLEEPYDOG_WAKE_NONE, 0);
     return SLEEPYDOG_ERR_PIN_ACTIVE;
   }
@@ -384,6 +403,9 @@ static int sdDeepRP2350(const SleepyDogRPRequest &r) {
                           (pins ? SD_REC_PIN : 0) | (timer ? SD_REC_TIMER : 0);
   powman_hw->scratch[1] = slotPins;
   powman_hw->scratch[2] = (uint32_t)powman_timer_get_ms();
+  // The SDK returns with interrupts off if the power-down is refused
+  const uint32_t irqs = save_and_disable_interrupts();
+  restore_interrupts(irqs);
   int rc;
   if (timer) {
     rc = low_power_pstate_until_aon_timer(
@@ -397,7 +419,18 @@ static int sdDeepRP2350(const SleepyDogRPRequest &r) {
         nullptr);
   }
   // Only reached if the power-down was refused
+  const uint32_t pending = powman_hw->current_pwrup_req;
   powman_disable_all_wakeups();
+  if (rc == PICO_ERROR_PRECONDITION_NOT_MET && pending) {
+    // A pin or the timer fired on the way down. USB is off by now: restart, as
+    // after any other deep sleep wake
+    powman_hw->scratch[0] |= SD_REC_EARLY | (pending << SD_REC_CAUSE_SHIFT);
+    watchdog_reboot(0, 0, 10);
+    while (true) {
+      tight_loop_contents();
+    }
+  }
+  restore_interrupts(irqs);
   powman_hw->scratch[0] = 0;
   sdWdtResume(wdt);
   if (core1) {
@@ -420,18 +453,27 @@ static void __attribute__((constructor)) sdCaptureDeepWake(void) {
     return;
   }
   powman_hw->scratch[0] = 0;
-  if (!(powman_hw->chip_reset & POWMAN_CHIP_RESET_HAD_SWCORE_PD_BITS)) {
+  const bool early = rec & SD_REC_EARLY;
+  if (!early &&
+      !(powman_hw->chip_reset & POWMAN_CHIP_RESET_HAD_SWCORE_PD_BITS)) {
     return;
   }
-  // LAST_SWCORE_PWRUP: 1..4 = pwrup0..3 (the pins, in slot order), 6 = alarm.
-  // 0x40 is accepted too in case the field reads one-hot.
-  const uint32_t src = powman_hw->last_swcore_pwrup;
+  // LAST_SWCORE_PWRUP is one-hot (as the SDK's own pico_low_power_test reads
+  // it; the register header's list looks like plain numbers): bits 1..4 =
+  // pwrup0..3, the pins in slot order, bit 6 = alarm
+  const uint32_t src =
+      early ? (rec >> SD_REC_CAUSE_SHIFT) & 0x7F : powman_hw->last_swcore_pwrup;
   const uint32_t armed = rec & (SD_REC_PIN | SD_REC_TIMER);
   SleepyDogWake why = SLEEPYDOG_WAKE_NONE;
-  if (src >= 1u && src <= 4u) {
-    why = SLEEPYDOG_WAKE_DEEP_PIN;
-    s_wokenBy = 1ULL << ((powman_hw->scratch[1] >> (8 * (src - 1))) & 0x3F);
-  } else if (src == 6u || src == 0x40u) {
+  for (uint slot = 0; slot < SLEEPYDOG_DEEP_PINS_MAX; slot++) {
+    if (src & (2u << slot)) {
+      why = SLEEPYDOG_WAKE_DEEP_PIN;
+      s_wokenBy |= 1ULL << ((powman_hw->scratch[1] >> (8 * slot)) & 0x3F);
+    }
+  }
+  if (why != SLEEPYDOG_WAKE_NONE) {
+    // a pin, found above
+  } else if (src & (1u << 6)) {
     why = SLEEPYDOG_WAKE_DEEP_TIMER;
   } else if (armed == SD_REC_PIN) {
     why = SLEEPYDOG_WAKE_DEEP_PIN;

@@ -55,6 +55,8 @@ Light sleep can wake on any GPIO, and on any number of them. Deep sleep has limi
 
 To check a pin at compile time: `static_assert(SLEEPYDOG_IS_DEEP_PIN(2), "GPIO 2 can't wake deep sleep");`
 
+RP2350 deep sleep: a pin must not be at its wake level when the sleep starts, edges included. The chip would refuse to power down, so `startSleep()` returns `SLEEPYDOG_ERR_PIN_ACTIVE`. `RISING` with a pull-up, or `FALLING` with a pull-down, is refused by `enableWakeup()`. A BOOT button that is also a GPIO (button 1 of a Fruit Jam) wakes a deep sleep into the bootloader, because it is still held when the board restarts.
+
 On ESP32xx `FALLING` is refused, but `RISING` can't be: it is the same value as `HIGH` there, and means `HIGH`. See the `MultiPinWake` example. The RP2040 / RP2350 requirements below apply here too.
 
 ## Low-power sleep on RP2040 / RP2350 (Pico, Pico W, Pico 2, Pico 2 W)
