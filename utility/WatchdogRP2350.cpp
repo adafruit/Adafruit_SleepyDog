@@ -112,7 +112,7 @@ void WatchdogRP2350::resumeFromSleep() {
 /**************************************************************************/
 long WatchdogRP2350::getSleepDuration() {
   uint32_t ms = 0;
-  sleepydog_rp_wake_reason(&ms);
+  sleepydog_rp_wake_reason(&ms, nullptr);
   return ms == SLEEPYDOG_SLEPT_UNKNOWN ? -1L : (long)ms;
 }
 
@@ -137,14 +137,8 @@ void WatchdogRP2350::goToSleepUntil(int max_period_ms, bool is_dormant) {
   if (is_dormant) {
     sleepydog_rp_legacy_dormant(-1, LOW, (uint32_t)max_period_ms);
   } else {
-    SleepyDogRPRequest req = {false,
-                              (uint32_t)max_period_ms,
-                              -1,
-                              LOW,
-                              SLEEPYDOG_PULL_KEEP,
-                              SLEEPYDOG_RADIO_IGNORE,
-                              0,
-                              0};
+    SleepyDogRPRequest req = {};
+    req.durationMs = (uint32_t)max_period_ms;
     sleepydog_rp_sleep(req);
   }
   if (_cb_wake)

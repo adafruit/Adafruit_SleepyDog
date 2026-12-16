@@ -14,6 +14,7 @@
  */
 #ifndef WATCHDOGESP32_H_
 #define WATCHDOGESP32_H_
+#include "SleepyDogWake.h"
 #include "esp_sleep.h"
 #include "esp_task_wdt.h"
 
@@ -23,13 +24,17 @@
             WDT and low-power sleep functions.
 */
 /**************************************************************************/
-class WatchdogESP32 {
+class WatchdogESP32 : public SleepyDogWakeSetup {
 public:
   WatchdogESP32() : _wdto(-1) {};
   int enable(int maxPeriodMS = 0);
   void reset();
   void disable();
   int sleep(int maxPeriodMS = 0);
+  // Sleep on the pins and timer of addWakePin() / enableWakeup()
+  int startSleep();
+  int wakeReason(uint32_t *sleptMs = nullptr, uint64_t *pins = nullptr);
+  const char *sleepErrorString(int rc);
 
 private:
   int _wdto;

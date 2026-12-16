@@ -11,7 +11,7 @@
 #include <Adafruit_TinyUSB.h>
 #endif
 
-#if !defined(SLEEPYDOG_RP_SLEEP_API) || SLEEPYDOG_RP_SLEEP_API < 1
+#if !defined(SLEEPYDOG_RP_SLEEP_API) || SLEEPYDOG_RP_SLEEP_API < 2
 #error "SLEEPYDOG_RP_SLEEP_API missing: this SleepyDog has no RP sleep API"
 #endif
 #if !SLEEPYDOG_RP_LOWPOWER
@@ -45,6 +45,21 @@ void apiTest() {
   rc |= Watchdog.deepSleepUntilPin(2, FALLING, SLEEPYDOG_PULL_KEEP);
   rc |= Watchdog.deepSleepUntilPin(2, LOW, SLEEPYDOG_PULL_UP, 1000);
 
+  // several wake pins
+  static_assert(SLEEPYDOG_IS_DEEP_PIN(2) && !SLEEPYDOG_IS_DEEP_PIN(-1) &&
+                    !SLEEPYDOG_IS_DEEP_PIN(63),
+                "deep sleep wake pins");
+  static_assert(SLEEPYDOG_DEEP_PINS_MAX >= 4, "deep sleep wake pin count");
+  rc |= Watchdog.addWakePin(2, LOW);
+  rc |= Watchdog.addWakePin(3, HIGH, SLEEPYDOG_PULL_NONE);
+  rc |= Watchdog.addWakePin(4, FALLING, SLEEPYDOG_PULL_UP);
+  rc |= Watchdog.enableWakeup(SLEEPYDOG_LIGHT, 1000);
+  rc |= Watchdog.startSleep();
+  Watchdog.clearWakePins();
+  rc |= Watchdog.addWakePin(5, RISING, SLEEPYDOG_PULL_NONE);
+  rc |= Watchdog.enableWakeup(SLEEPYDOG_DEEP);
+  rc |= Watchdog.startSleep();
+
   uint32_t caps = Watchdog.sleepCapabilities();
   const uint32_t allCaps = SLEEPYDOG_CAP_LIGHT_TIMER | SLEEPYDOG_CAP_LIGHT_PIN |
                            SLEEPYDOG_CAP_LIGHT_PIN_TIMER |
@@ -60,13 +75,23 @@ void apiTest() {
                         SLEEPYDOG_ERR_BAD_WAKE_MODE,
                         SLEEPYDOG_ERR_RADIO_ON,
                         SLEEPYDOG_ERR_PULLDOWN_ERRATA,
-                        SLEEPYDOG_ERR_TOO_SHORT};
+                        SLEEPYDOG_ERR_TOO_SHORT,
+                        SLEEPYDOG_ERR_TOO_MANY_PINS,
+                        SLEEPYDOG_ERR_NOT_DEEP_PIN,
+                        SLEEPYDOG_ERR_NO_DEEP_TIMER,
+                        SLEEPYDOG_ERR_LEVEL_ONLY,
+                        SLEEPYDOG_ERR_NO_PULL,
+                        SLEEPYDOG_ERR_NOT_ENABLED,
+                        SLEEPYDOG_ERR_PIN_ACTIVE,
+                        SLEEPYDOG_LIGHT_ONLY};
   for (int e : errors) {
     sink = Watchdog.sleepErrorString(e)[0];
   }
 
   uint32_t sleptMs = 0;
-  int why = Watchdog.wakeReason(&sleptMs);
+  uint64_t wokenBy = 0;
+  int why = Watchdog.wakeReason(&sleptMs, &wokenBy);
+  why = Watchdog.wakeReason(&sleptMs);
   why = Watchdog.wakeReason();
   switch (why) {
   case SLEEPYDOG_WAKE_NONE:
@@ -76,7 +101,7 @@ void apiTest() {
   case SLEEPYDOG_WAKE_DEEP_PIN:
     break;
   }
-  if (sleptMs == SLEEPYDOG_SLEPT_UNKNOWN) {
+  if (sleptMs == SLEEPYDOG_SLEPT_UNKNOWN && wokenBy) {
     sink = 2;
   }
 

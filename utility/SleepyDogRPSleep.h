@@ -26,8 +26,9 @@
  * also build with older SleepyDog releases can test
  * #if defined(SLEEPYDOG_RP_SLEEP_API). The methods exist even when the
  * LowPower engine is not built (see SleepyDogRPGate.h); they then return
- * SLEEPYDOG_ERR_UNSUPPORTED and sleepCapabilities() is 0. */
-#define SLEEPYDOG_RP_SLEEP_API 1
+ * SLEEPYDOG_ERR_UNSUPPORTED and sleepCapabilities() is 0.
+ * 2: several wake pins, addWakePin() / enableWakeup() / startSleep(). */
+#define SLEEPYDOG_RP_SLEEP_API 2
 
 /**************************************************************************/
 /*!
@@ -35,8 +36,10 @@
             RP watchdog classes and used as Watchdog.lightSleep(ms) etc.
 */
 /**************************************************************************/
-class SleepyDogRPSleep {
+class SleepyDogRPSleep : public SleepyDogWakeSetup {
 public:
+  // Sleep on the pins and timer of addWakePin() / enableWakeup()
+  int startSleep();
   // Light sleep: resumes after the wake
   int lightSleep(uint32_t ms);
   int lightSleepUntilPin(int pin, PinStatus mode,
@@ -53,14 +56,15 @@ public:
   void keepRunning(uint32_t mask);
   // Queries
   uint32_t sleepCapabilities();
-  int wakeReason(uint32_t *sleptMs = nullptr);
+  int wakeReason(uint32_t *sleptMs = nullptr, uint64_t *pins = nullptr);
   bool persist(uint32_t *words, uint8_t count, bool write);
   const char *sleepErrorString(int rc);
   bool radioIsOn();
 
 private:
-  int sleepRequest(bool deep, uint32_t ms, int pin, PinStatus mode,
-                   SleepyDogPull pull);
+  int sleepRequest(bool deep, uint32_t ms, const SleepyDogPins &pins);
+  int sleepUntilPin(bool deep, uint32_t ms, int pin, PinStatus mode,
+                    SleepyDogPull pull);
   SleepyDogRadio _radioPolicy = SLEEPYDOG_RADIO_IGNORE;
   uint64_t _keepPins = 0;
   uint32_t _keepRunning = 0;

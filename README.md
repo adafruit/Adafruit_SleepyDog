@@ -6,7 +6,7 @@ Arduino library to use the watchdog timer for system reset. Also provides  simpl
 | Support Level | Platform / Board Family | MCU(s) | Notes / Caveats |
 |--------------|------------------------|--------|-----------------|
 | **Full** | Raspberry Pi Pico | RP2040, RP2350 | Low-power sleep (light, deep) needs arduino-pico >= 6.4.0, see below. |
-| **Full** | ESP32 Family | ESP32, ESP32-S2, ESP32-S3 | — |
+| **Full** | ESP32 Family | ESP32, ESP32-S2, ESP32-S3, ESP32-C3, ESP32-C5, ESP32-C6, ESP32-H2, ESP32-P4, ESP32-S31 | Sleep with pin and timer wake, see below. |
 | **Limited** | ESP8266 | ESP8266 | Software and hardware watchdog timers are fixed-interval and not programmable. See `utility/WatchdogESP8266.cpp`. |
 | **Full** | Arduino Uno / ATmega328P Boards | ATmega328P | — |
 | **Full** | Arduino Mega | ATmega2560, ATmega1280 | — |
@@ -17,6 +17,46 @@ Arduino library to use the watchdog timer for system reset. Also provides  simpl
 | **Partial** | Teensy 3.x / LC | Teensy 3.x, LC | Watchdog supported; sleep not supported. |
 
 
+## Wake on several pins, or a timer (ESP32xx, RP2040, RP2350)
+
+```cpp
+#include <Adafruit_SleepyDog.h>
+
+void setup() {
+  Watchdog.addWakePin(2, LOW, SLEEPYDOG_PULL_UP); // once per pin
+  Watchdog.addWakePin(4, LOW, SLEEPYDOG_PULL_UP);
+  int rc = Watchdog.enableWakeup(SLEEPYDOG_DEEP, 60000); // any pin, or 60 s
+  if (rc != SLEEPYDOG_OK) Serial.println(Watchdog.sleepErrorString(rc));
+}
+
+void loop() {
+  Watchdog.startSleep();
+}
+```
+
+* `addWakePin(pin, when, pull)` and `enableWakeup(mode, ms)` report what the chip can't do during `setup()`, before any sleep. `enableWakeup()` also returns the error of an earlier `addWakePin()`, so checking that one result is enough.
+* `SLEEPYDOG_LIGHT`: `startSleep()` returns after the wake. `SLEEPYDOG_DEEP`: the board restarts on wake.
+* `wakeReason(&sleptMs, &pins)` tells what woke it; `pins` is a GPIO bit mask.
+* Pins add up until `clearWakePins()`, also across light sleeps. A deep sleep restarts the sketch with an empty list.
+
+Light sleep can wake on any GPIO, and on any number of them. Deep sleep has limits:
+
+| chip | deep sleep wake pins (GPIO) | wakes on |
+|---|---|---|
+| ESP32 | 0, 2, 4, 12–15, 25–27, 32–39 (34–39 have no internal pulls) | `LOW`, `HIGH`, timer |
+| ESP32-S2, ESP32-S3 | 0–21 | `LOW`, `HIGH`, timer |
+| ESP32-C3 | 0–5 (always pulled away from the wake level) | `LOW`, `HIGH`, timer |
+| ESP32-C5 | 0–6 | `LOW`, `HIGH`, timer |
+| ESP32-C6, ESP32-S31 | 0–7 | `LOW`, `HIGH`, timer |
+| ESP32-H2 | 8–14 | `LOW`, `HIGH`, timer |
+| ESP32-P4 | 0–15 | `LOW`, `HIGH`, timer |
+| RP2040 | any | `LOW`, `HIGH`, `RISING`, `FALLING`; **no timer** |
+| RP2350 | any, **at most 4** | `LOW`, `HIGH`, `RISING`, `FALLING`, timer |
+
+To check a pin at compile time: `static_assert(SLEEPYDOG_IS_DEEP_PIN(2), "GPIO 2 can't wake deep sleep");`
+
+On ESP32xx `FALLING` is refused, but `RISING` can't be: it is the same value as `HIGH` there, and means `HIGH`. See the `MultiPinWake` example. The RP2040 / RP2350 requirements below apply here too.
+
 ## Low-power sleep on RP2040 / RP2350 (Pico, Pico W, Pico 2, Pico 2 W)
 
 Needs the [arduino-pico](https://github.com/earlephilhower/arduino-pico) core **6.4.0 or newer**; SleepyDog builds on its `LowPower` library. Adafruit TinyUSB **host**-mode builds need **6.5.0 or newer**. On older cores and with FreeRTOS, the sleep methods return an error and `sleepCapabilities()` returns 0. `Watchdog.enable()`, `reset()`, `disable()` and `sleep(ms)` work everywhere.
@@ -24,7 +64,7 @@ Needs the [arduino-pico](https://github.com/earlephilhower/arduino-pico) core **
 | | RP2040 (Pico, Pico W) | RP2350 (Pico 2, Pico 2 W) |
 |---|---|---|
 | **Light sleep**, timer and/or pin | yes: board about 0.8–1.5 mA (3.1 mA while a USB host uses the port) | yes: board about 1.6–4.7 mA |
-| **Deep sleep**, timer | not supported (needs an external 32 kHz clock): `SLEEPYDOG_ERR_UNSUPPORTED` | yes: chip powered down (about 0.15 mA), reboots on wake |
+| **Deep sleep**, timer | not supported (needs an external 32 kHz clock): `SLEEPYDOG_ERR_NO_DEEP_TIMER` | yes: chip powered down (about 0.15 mA), reboots on wake |
 | **Deep sleep**, pin | yes: dormant (board about 0.8 mA Pico, 1.2 mA Pico W), reboots on wake; slept time unknown | yes: powered down, reboots on wake |
 | **Deep sleep**, pin or timer | no | yes |
 
@@ -55,7 +95,7 @@ Watchdog.deepSleepUntilPin(2, FALLING, SLEEPYDOG_PULL_UP);
 * `mode` is `LOW` / `HIGH` (a level: returns at once if the pin is already there) or `RISING` / `FALLING` (an edge).
 * `pull` is `SLEEPYDOG_PULL_KEEP` (leave as configured), `_NONE`, `_UP` or `_DOWN`.
 
-Code that must also build with older SleepyDog releases can test `#if defined(SLEEPYDOG_RP_SLEEP_API)`; it is defined in every arduino-pico build of this version (value 1, bumped when the API changes). Use `sleepCapabilities()` to find out at run time whether sleep is available.
+Code that must also build with older SleepyDog releases can test `#if defined(SLEEPYDOG_RP_SLEEP_API)`; it is defined in every arduino-pico build of this version (value 2, bumped when the API changes; 2 added waking on several pins). Use `sleepCapabilities()` to find out at run time whether sleep is available.
 
 Setters for options that apply to every following sleep:
 
@@ -68,7 +108,7 @@ Setters for options that apply to every following sleep:
 Other calls:
 
 * `sleepCapabilities()` returns `SLEEPYDOG_CAP_*` bits: `LIGHT_TIMER`, `LIGHT_PIN`, `LIGHT_PIN_TIMER`, `DEEP_TIMER`, `DEEP_PIN`, `DEEP_PIN_TIMER` and `DEEP_LOW_POWER`. `DEEP_LOW_POWER` means deep sleep draws much less than light sleep, so it is worth the reboot.
-* `wakeReason(&sleptMs)` returns one of these:
+* `wakeReason(&sleptMs, &pins)` returns one of these:
   * `SLEEPYDOG_WAKE_NONE`: power-on, reset, or the last sleep failed;
   * `_TIMER` / `_PIN`: after a light sleep;
   * `_DEEP_TIMER` / `_DEEP_PIN`: from the start of `setup()` after a deep sleep until the next sleep.

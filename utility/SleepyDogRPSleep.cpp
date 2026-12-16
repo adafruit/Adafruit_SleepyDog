@@ -15,11 +15,40 @@
 #include "SleepyDogRPSleep.h"
 
 // Every sleep method ends up here, with the options set by the setters
-int SleepyDogRPSleep::sleepRequest(bool deep, uint32_t ms, int pin,
-                                   PinStatus mode, SleepyDogPull pull) {
-  const SleepyDogRPRequest req = {deep, ms,           pin,       mode,
-                                  pull, _radioPolicy, _keepPins, _keepRunning};
+int SleepyDogRPSleep::sleepRequest(bool deep, uint32_t ms,
+                                   const SleepyDogPins &pins) {
+  const SleepyDogRPRequest req = {deep,         ms,        pins,
+                                  _radioPolicy, _keepPins, _keepRunning};
   return sleepydog_rp_sleep(req);
+}
+
+// One pin, given with the call: leaves the addWakePin() pins alone
+int SleepyDogRPSleep::sleepUntilPin(bool deep, uint32_t ms, int pin,
+                                    PinStatus mode, SleepyDogPull pull) {
+  SleepyDogPins one;
+  const int rc = one.add(pin, mode, pull);
+  return rc ? rc : sleepRequest(deep, ms, one);
+}
+
+/**************************************************************************/
+/*!
+    @brief  Sleeps until one of the pins or the timer set with enableWakeup().
+            Can be called again and again without repeating the setup.
+            wakeReason() says what woke it.
+
+            A LOW / HIGH pin that is already at its wake level can't be caught
+            in setup(): light sleep returns at once, RP2040 deep sleep restarts
+            at once, RP2350 deep sleep returns SLEEPYDOG_ERR_PIN_ACTIVE. Wait
+            for a button to be released first.
+    @return Light sleep: 0 after the wake. Deep sleep: only returns on error.
+            Negative: it did not sleep, see sleepErrorString();
+            SLEEPYDOG_ERR_NOT_ENABLED if enableWakeup() failed, or the pins
+            changed since.
+*/
+/**************************************************************************/
+int SleepyDogRPSleep::startSleep() {
+  return _enabled ? sleepRequest(_mode == SLEEPYDOG_DEEP, _wakeMs, _pins)
+                  : SLEEPYDOG_ERR_NOT_ENABLED;
 }
 
 /**************************************************************************/
@@ -35,7 +64,7 @@ int SleepyDogRPSleep::sleepRequest(bool deep, uint32_t ms, int pin,
 */
 /**************************************************************************/
 int SleepyDogRPSleep::lightSleep(uint32_t ms) {
-  return sleepRequest(false, ms, -1, LOW, SLEEPYDOG_PULL_KEEP);
+  return sleepRequest(false, ms, SleepyDogPins());
 }
 
 /**************************************************************************/
@@ -60,7 +89,7 @@ int SleepyDogRPSleep::lightSleep(uint32_t ms) {
 int SleepyDogRPSleep::lightSleepUntilPin(int pin, PinStatus mode,
                                          SleepyDogPull pull,
                                          uint32_t timeoutMs) {
-  return sleepRequest(false, timeoutMs, pin < 0 ? -2 : pin, mode, pull);
+  return sleepUntilPin(false, timeoutMs, pin, mode, pull);
 }
 
 /**************************************************************************/
@@ -78,7 +107,7 @@ int SleepyDogRPSleep::lightSleepUntilPin(int pin, PinStatus mode,
 */
 /**************************************************************************/
 int SleepyDogRPSleep::deepSleep(uint32_t ms) {
-  return sleepRequest(true, ms, -1, LOW, SLEEPYDOG_PULL_KEEP);
+  return sleepRequest(true, ms, SleepyDogPins());
 }
 
 /**************************************************************************/
@@ -100,7 +129,7 @@ int SleepyDogRPSleep::deepSleep(uint32_t ms) {
 int SleepyDogRPSleep::deepSleepUntilPin(int pin, PinStatus mode,
                                         SleepyDogPull pull,
                                         uint32_t timeoutMs) {
-  return sleepRequest(true, timeoutMs, pin < 0 ? -2 : pin, mode, pull);
+  return sleepUntilPin(true, timeoutMs, pin, mode, pull);
 }
 
 /**************************************************************************/
@@ -160,12 +189,15 @@ uint32_t SleepyDogRPSleep::sleepCapabilities() {
             timer, includes the boot up to static init),
             SLEEPYDOG_SLEPT_UNKNOWN when no clock ran (RP2040 deep), 0 if
             nothing was slept.
+    @param  pins
+            If not NULL, receives the GPIOs that woke it, bit n = GPIO n; 0 if
+            it was not a pin. RP2040 deep sleep keeps only one pin.
     @return A SleepyDogWake value; SLEEPYDOG_WAKE_NONE after a normal reset
             or a failed sleep.
 */
 /**************************************************************************/
-int SleepyDogRPSleep::wakeReason(uint32_t *sleptMs) {
-  return sleepydog_rp_wake_reason(sleptMs);
+int SleepyDogRPSleep::wakeReason(uint32_t *sleptMs, uint64_t *pins) {
+  return sleepydog_rp_wake_reason(sleptMs, pins);
 }
 
 /**************************************************************************/
@@ -197,7 +229,7 @@ bool SleepyDogRPSleep::persist(uint32_t *words, uint8_t count, bool write) {
 */
 /**************************************************************************/
 const char *SleepyDogRPSleep::sleepErrorString(int rc) {
-  return sleepydog_rp_error_string(rc);
+  return sleepydog_error_string(rc);
 }
 
 /**************************************************************************/

@@ -14,6 +14,7 @@
 
 #include "SleepyDogRP.h"
 #include <hardware/gpio.h>
+#include <hardware/irq.h>
 #include <hardware/structs/watchdog.h>
 #include <hardware/watchdog.h>
 #include <pico/error.h>
@@ -49,6 +50,7 @@ static int s_wdtTimeoutMs = 0;
 // What ended the last sleep and how long it was (see wake_reason)
 static SleepyDogWake s_reason = SLEEPYDOG_WAKE_NONE;
 static uint32_t s_sleptMs = 0;
+static uint64_t s_wokenBy = 0; // GPIOs that ended it
 
 // persist(): marker word saying the user words are valid
 #define SD_PERSIST_MAGIC 0x5D0DDA7Au
@@ -65,58 +67,21 @@ void sleepydog_rp_wdt_note(int timeoutMs) { s_wdtTimeoutMs = timeoutMs; }
 
 /**************************************************************************/
 /*!
-    @brief  Human readable text for a sleep call's return code.
-    @param  rc
-            Return code of a SleepyDog sleep call.
-    @return Constant string, never NULL.
-*/
-/**************************************************************************/
-const char *sleepydog_rp_error_string(int rc) {
-  switch (rc) {
-  case SLEEPYDOG_OK:
-    return "OK";
-  case SLEEPYDOG_ERR_UNSUPPORTED:
-    return "not supported on this chip/core (see sleepCapabilities())";
-  case SLEEPYDOG_ERR_NO_WAKE_SOURCE:
-    return "no wake source: give a duration and/or a wake pin";
-  case SLEEPYDOG_ERR_BAD_PIN:
-    return "wake pin number out of range";
-  case SLEEPYDOG_ERR_BAD_WAKE_MODE:
-    return "wake mode must be LOW, HIGH, RISING or FALLING";
-  case SLEEPYDOG_ERR_RADIO_ON:
-    return "WiFi chip is powered and the radio policy is MUST_BE_OFF: call "
-           "WiFi.powerOff() before sleeping";
-  case SLEEPYDOG_ERR_PULLDOWN_ERRATA:
-    return "RP2350-E9: no internal pull-down with a HIGH/RISING wake; use an "
-           "external pull-down, or a pull-up with LOW/FALLING";
-  case SLEEPYDOG_ERR_TOO_SHORT:
-    return "deep sleep must be at least 10 ms";
-  case PICO_ERROR_NOT_PERMITTED:
-    return "not permitted (LowPower does not support FreeRTOS)";
-  case PICO_ERROR_INVALID_ARG:
-    return "invalid argument (Pico SDK)";
-  case PICO_ERROR_INSUFFICIENT_RESOURCES:
-    return "no free hardware timer alarm";
-  case PICO_ERROR_PRECONDITION_NOT_MET:
-    return "precondition not met (Pico SDK)";
-  case PICO_ERROR_INVALID_STATE:
-    return "invalid power state (Pico SDK)";
-  default:
-    return rc < 0 ? "Pico SDK error" : "unknown result";
-  }
-}
-
-/**************************************************************************/
-/*!
     @brief  What ended the last sleep (or, after a deep sleep reboot, what
             woke the chip) and how long it slept.
     @param  sleptMs
             If not NULL, receives the slept time in ms, 0 if nothing was
             slept, or SLEEPYDOG_SLEPT_UNKNOWN.
+    @param  pins
+            If not NULL, receives the GPIOs that ended the sleep (bit n =
+            GPIO n), 0 if it was not a pin.
     @return A SleepyDogWake value.
 */
 /**************************************************************************/
-int sleepydog_rp_wake_reason(uint32_t *sleptMs) {
+int sleepydog_rp_wake_reason(uint32_t *sleptMs, uint64_t *pins) {
+  if (pins) {
+    *pins = s_wokenBy;
+  }
   if (sleptMs) {
     *sleptMs = s_sleptMs;
   }
@@ -127,13 +92,13 @@ int sleepydog_rp_wake_reason(uint32_t *sleptMs) {
 
 #if PICO_RP2350
 // Deep sleep wake record in powman scratch 0..2 (the SDK owns 6 and 7):
-//   [0] magic | flags | wake pin << 8   [1] requested ms   [2] AON ms at start
+//   [0] magic | flags   [1] wake pins, 8 bits per powman slot   [2] AON ms at
+//   start
 #define SD_REC_MAGIC 0x5D060000u
 #define SD_REC_MAGIC_MASK 0xFFFF0000u
 #define SD_REC_ARMED 0x1u
 #define SD_REC_PIN 0x2u
 #define SD_REC_TIMER 0x4u
-#define SD_REC_PIN_SHIFT 8
 #define SD_WDT_MAX_MS 16777
 #else
 #define SD_WDT_MAX_MS 8388
@@ -155,27 +120,29 @@ bool sleepydog_rp_radio_on(void) {
 #endif
 }
 
-// Arduino PinStatus -> the SDK's (edge, high) pair
-static bool sdMapMode(PinStatus mode, bool *edge, bool *high) {
-  switch (mode) {
+// The lowest GPIO of a non-empty mask
+static uint sdFirstPin(uint64_t mask) { return (uint)__builtin_ctzll(mask); }
+
+// The condition a pin of the set wakes on
+static PinStatus sdWakeOn(const SleepyDogPins &p, uint pin) {
+  const uint64_t bit = 1ULL << pin;
+  return (p.low & bit)    ? LOW
+         : (p.high & bit) ? HIGH
+         : (p.fall & bit) ? FALLING
+                          : RISING;
+}
+
+// The same as a GPIO_IRQ_* event
+static uint32_t sdEvent(const SleepyDogPins &p, uint pin) {
+  switch (sdWakeOn(p, pin)) {
   case LOW:
-    *edge = false;
-    *high = false;
-    return true;
+    return GPIO_IRQ_LEVEL_LOW;
   case HIGH:
-    *edge = false;
-    *high = true;
-    return true;
-  case RISING:
-    *edge = true;
-    *high = true;
-    return true;
+    return GPIO_IRQ_LEVEL_HIGH;
   case FALLING:
-    *edge = true;
-    *high = false;
-    return true;
+    return GPIO_IRQ_EDGE_FALL;
   default:
-    return false; // CHANGE: not supported by the hardware wake logic
+    return GPIO_IRQ_EDGE_RISE;
   }
 }
 
@@ -196,48 +163,73 @@ static void sdWdtResume(bool wasOn) {
   }
 }
 
-static void sdSetResult(int rc, SleepyDogWake why, uint32_t ms) {
+static void sdSetResult(int rc, SleepyDogWake why, uint32_t ms,
+                        uint64_t pins = 0) {
   s_reason = rc ? SLEEPYDOG_WAKE_NONE : why;
   s_sleptMs = rc ? 0 : ms;
+  s_wokenBy = s_reason == SLEEPYDOG_WAKE_PIN ? pins : 0;
 }
 
-// Validate a request; nothing is changed yet
-static int sdCheck(const SleepyDogRPRequest &r) {
+/**************************************************************************/
+/*!
+    @brief  Can this chip do this sleep? Nothing is changed.
+    @param  deep
+            true = deep sleep.
+    @param  ms
+            Timer wake after this many ms, 0 = none.
+    @param  pins
+            Wake pins, already set up by sleepydog_setup_wake_pin().
+    @return 0 or an error code.
+*/
+/**************************************************************************/
+int sleepydog_check_sleep(bool deep, uint32_t ms, const SleepyDogPins &pins) {
 #if defined(__FREERTOS)
-  (void)r;
+  (void)deep;
+  (void)ms;
+  (void)pins;
   return PICO_ERROR_NOT_PERMITTED; // as LowPower itself
 #else
-  const bool pin = r.wakePin >= 0;
-  const bool timer = r.durationMs > 0;
-  bool edge, high;
-  if (r.wakePin < -1 || r.wakePin >= (int)NUM_BANK0_GPIOS) {
-    return SLEEPYDOG_ERR_BAD_PIN;
-  }
-  if (pin && !sdMapMode(r.wakeOn, &edge, &high)) {
-    return SLEEPYDOG_ERR_BAD_WAKE_MODE;
-  }
-  if (!pin && !timer) {
+  if (!pins.all() && !ms) {
     return SLEEPYDOG_ERR_NO_WAKE_SOURCE;
   }
-  if (r.deep) {
+  if (deep) {
 #if PICO_RP2350
-    if (timer && r.durationMs < PICO_LOW_POWER_MIN_PSTATE_TIME_MS) {
+    if (__builtin_popcountll(pins.all()) > SLEEPYDOG_DEEP_PINS_MAX) {
+      return SLEEPYDOG_ERR_TOO_MANY_PINS;
+    }
+    if (ms && ms < PICO_LOW_POWER_MIN_PSTATE_TIME_MS) {
       return SLEEPYDOG_ERR_TOO_SHORT;
     }
 #else
-    // RP2040 deep sleep wakes on a pin only: a timed dormant needs an
-    // external 32 kHz clock (dormantFor), which the Pico / Pico W lack
-    if (timer) {
-      return SLEEPYDOG_ERR_UNSUPPORTED;
+    // RP2040 deep sleep wakes on pins only: a timed dormant needs an external
+    // 32 kHz clock (dormantFor), which the Pico / Pico W lack
+    if (ms) {
+      return SLEEPYDOG_ERR_NO_DEEP_TIMER;
     }
 #endif
   }
-  // Only SLEEPYDOG_RADIO_MUST_BE_OFF refuses. By default a powered WiFi chip
-  // never blocks a sleep: the on-board LED of a Pico W is wired to that chip,
-  // so a plain blinky has it powered too. The sketch calls WiFi.powerOff()
-  // when it wants the lower current.
-  if (r.radio == SLEEPYDOG_RADIO_MUST_BE_OFF && sleepydog_rp_radio_on()) {
-    return SLEEPYDOG_ERR_RADIO_ON;
+  return SLEEPYDOG_OK;
+#endif // __FREERTOS
+}
+
+/**************************************************************************/
+/*!
+    @brief  Checks a wake pin and sets up its pull and input. gpio_set_pulls()
+            keeps the pin's function, so a UART RX pin stays a UART pin. A pin
+            that was never configured (function NULL; isolated on RP2350) is
+            made a plain GPIO input first, or it can't wake.
+    @param  pin
+            GPIO number.
+    @param  when
+            LOW, HIGH, RISING or FALLING.
+    @param  pull
+            Pull to apply.
+    @return 0 or a SLEEPYDOG_ERR_* code (the pin is then unchanged).
+*/
+/**************************************************************************/
+int sleepydog_setup_wake_pin(int &pin, int when, SleepyDogPull pull) {
+  if (pin < 0 || pin >= (int)NUM_BANK0_GPIOS) {
+    return SLEEPYDOG_ERR_BAD_PIN;
   }
 #if PICO_RP2350
   // RP2350-E9: with the pad input enabled, a pin pulled down internally and
@@ -245,65 +237,112 @@ static int sdCheck(const SleepyDogRPRequest &r) {
   // again at once and a RISING edge never comes back.  Checked against the
   // pad itself, so PULL_KEEP on a pin already pulled down (the reset state of
   // an unconfigured RP2350 pin) is caught too.
-  if (pin && (r.wakeOn == HIGH || r.wakeOn == RISING)) {
-    if (r.pull == SLEEPYDOG_PULL_DOWN ||
-        (r.pull == SLEEPYDOG_PULL_KEEP && gpio_is_pulled_down(r.wakePin))) {
-      return SLEEPYDOG_ERR_PULLDOWN_ERRATA;
-    }
+  if ((when == HIGH || when == RISING) &&
+      (pull == SLEEPYDOG_PULL_DOWN ||
+       (pull == SLEEPYDOG_PULL_KEEP && gpio_is_pulled_down(pin)))) {
+    return SLEEPYDOG_ERR_PULLDOWN_ERRATA;
   }
+#else
+  (void)when;
 #endif
-  return SLEEPYDOG_OK;
-#endif // __FREERTOS
-}
-
-// Wake pin: set up the pull (gpio_set_pulls keeps the pin's function, so a
-// UART RX pin stays a UART pin).  A pin that was never configured (function
-// NULL; isolated on RP2350) is made a plain GPIO input first, or it can't wake
-static void sdSetupPin(const SleepyDogRPRequest &r) {
-  if (r.wakePin < 0) {
-    return;
-  }
-  const uint pin = (uint)r.wakePin;
   if (gpio_get_function(pin) == GPIO_FUNC_NULL) {
     gpio_init(pin);
   }
-  switch (r.pull) {
-  case SLEEPYDOG_PULL_NONE:
-    gpio_disable_pulls(pin);
-    break;
-  case SLEEPYDOG_PULL_UP:
-    gpio_pull_up(pin);
-    break;
-  case SLEEPYDOG_PULL_DOWN:
-    gpio_pull_down(pin);
-    break;
-  default: // SLEEPYDOG_PULL_KEEP
-    break;
+  if (pull != SLEEPYDOG_PULL_KEEP) {
+    gpio_set_pulls(pin, pull == SLEEPYDOG_PULL_UP, pull == SLEEPYDOG_PULL_DOWN);
   }
   gpio_set_input_enabled(pin, true);
+  return SLEEPYDOG_OK;
+}
+
+// Light sleep with more than one pin. LowPower.sleepUntilPin() watches one pin,
+// the "main" one; this handler watches the others and, when one fires, forces
+// the main pin's interrupt (INTF), which ends LowPower's sleep as if the main
+// pin had fired.
+static SleepyDogPins s_lightPins;     // the whole set
+static uint64_t s_otherPins = 0;      // without the main pin
+static uint s_mainPin = 0;            // the pin LowPower watches
+static volatile uint64_t s_fired = 0; // other pins that fired
+
+static void sdOtherPinsIrq(void) {
+  for (uint64_t m = s_otherPins; m; m &= m - 1) {
+    const uint pin = sdFirstPin(m);
+    const uint32_t event = sdEvent(s_lightPins, pin);
+    if (gpio_get_irq_event_mask(pin) & event) {
+      gpio_set_irq_enabled(pin, event, false); // acknowledges it too
+      s_fired |= 1ULL << pin;
+    }
+  }
+  if (!s_fired) {
+    return;
+  }
+  io_bank0_irq_ctrl_hw_t *ctrl = get_core_num() ? &io_bank0_hw->proc1_irq_ctrl
+                                                : &io_bank0_hw->proc0_irq_ctrl;
+  const uint32_t event = sdEvent(s_lightPins, s_mainPin)
+                         << (4 * (s_mainPin % 8));
+  // LowPower's handler disables the main pin's interrupt once it has seen it:
+  // force it until then, and stop after (or this interrupt never ends)
+  if (ctrl->inte[s_mainPin / 8] & event) {
+    hw_set_bits(&ctrl->intf[s_mainPin / 8], event);
+  } else {
+    hw_clear_bits(&ctrl->intf[s_mainPin / 8], event);
+  }
+}
+
+static void sdWatchOtherPins(bool on) {
+  if (!s_otherPins) {
+    return;
+  }
+  if (on) {
+    gpio_add_raw_irq_handler_masked64(s_otherPins, sdOtherPinsIrq);
+  }
+  for (uint64_t m = s_otherPins; m; m &= m - 1) {
+    const uint pin = sdFirstPin(m);
+    gpio_set_irq_enabled(pin, sdEvent(s_lightPins, pin), on);
+  }
+  if (!on) {
+    gpio_remove_raw_irq_handler_masked64(s_otherPins, sdOtherPinsIrq);
+  }
 }
 
 // Light sleep: LowPower resumes in place and never parks pins
 static int sdLight(const SleepyDogRPRequest &r) {
-  const bool pin = r.wakePin >= 0;
+  const uint64_t pins = r.pins.all();
   const bool timer = r.durationMs > 0;
   LowPower.keepRunning(r.keepRunning);
   const bool wdt = sdWdtPause();
   int rc;
-  if (pin && timer) {
-    rc = LowPower.sleepUntilPin((pin_size_t)r.wakePin, r.wakeOn, r.durationMs);
-  } else if (pin) {
-    rc = LowPower.sleepUntilPin((pin_size_t)r.wakePin, r.wakeOn);
+  if (pins) {
+    s_lightPins = r.pins;
+    s_mainPin = sdFirstPin(pins);
+    s_otherPins = pins & (pins - 1);
+    s_fired = 0;
+    const PinStatus on = sdWakeOn(r.pins, s_mainPin);
+    // Hold the GPIO interrupt back until LowPower enables it, after it has
+    // armed the main pin: a pin that is active already would otherwise fire
+    // before LowPower listens, and be missed
+    const bool irqWasOn = irq_is_enabled(IO_IRQ_BANK0);
+    if (s_otherPins) {
+      irq_set_enabled(IO_IRQ_BANK0, false);
+    }
+    sdWatchOtherPins(true);
+    rc = timer ? LowPower.sleepUntilPin(s_mainPin, on, r.durationMs)
+               : LowPower.sleepUntilPin(s_mainPin, on);
+    sdWatchOtherPins(false);
+    if (rc) { // refused: LowPower did not get to enable it
+      irq_set_enabled(IO_IRQ_BANK0, irqWasOn);
+    }
   } else {
     rc = LowPower.sleepFor(r.durationMs);
   }
   LowPower.keepRunning(0);
   sdWdtResume(wdt);
+  const uint64_t woken = s_fired ? s_fired : pins & -pins; // else the main pin
   sdSetResult(rc,
               LowPower.wakeReason() == LowPowerClass::WAKE_PIN
                   ? SLEEPYDOG_WAKE_PIN
                   : SLEEPYDOG_WAKE_TIMER,
-              LowPower.lastSleepMs());
+              LowPower.lastSleepMs(), woken);
   return rc;
 }
 
@@ -312,39 +351,50 @@ static int sdLight(const SleepyDogRPRequest &r) {
 // off (the core's linker script keeps no persistent RAM).  Wakes by rebooting;
 // only returns on error.
 static int sdDeepRP2350(const SleepyDogRPRequest &r) {
-  const bool pin = r.wakePin >= 0;
+  const uint64_t pins = r.pins.all();
   const bool timer = r.durationMs > 0;
-  bool edge = false, high = false;
-  if (pin) {
-    sdMapMode(r.wakeOn, &edge, &high);
+  // A wake that is already pending makes the chip refuse to power down, after
+  // the SDK has switched the clocks and disabled interrupts: refuse it here
+  if ((gpio_get_all64() & r.pins.high) || (~gpio_get_all64() & r.pins.low)) {
+    sdSetResult(SLEEPYDOG_ERR_PIN_ACTIVE, SLEEPYDOG_WAKE_NONE, 0);
+    return SLEEPYDOG_ERR_PIN_ACTIVE;
   }
   // the AON (powman) timer is the alarm source and measures the sleep
   if (!aon_timer_is_running()) {
     struct timespec ts = {0, 0};
     aon_timer_start(&ts);
   }
-  powman_hw->scratch[0] = SD_REC_MAGIC | SD_REC_ARMED | (pin ? SD_REC_PIN : 0) |
-                          (timer ? SD_REC_TIMER : 0) |
-                          (pin ? ((uint32_t)r.wakePin << SD_REC_PIN_SHIFT) : 0);
-  powman_hw->scratch[1] = r.durationMs;
-  powman_hw->scratch[2] = (uint32_t)powman_timer_get_ms();
-
   const bool core1 = setup1 || loop1;
   if (core1) {
     rp2040.idleOtherCore();
   }
   const bool wdt = sdWdtPause();
+  // One powman slot per pin. Start from none: slots keep what was armed before
+  powman_disable_all_wakeups();
+  uint32_t slotPins = 0;
+  uint slot = 0;
+  for (uint64_t m = pins; m; m &= m - 1, slot++) {
+    const uint pin = sdFirstPin(m);
+    const PinStatus on = sdWakeOn(r.pins, pin);
+    powman_enable_gpio_wakeup(slot, pin, on == RISING || on == FALLING,
+                              on == HIGH || on == RISING);
+    slotPins |= (uint32_t)pin << (8 * slot);
+  }
+  powman_hw->scratch[0] = SD_REC_MAGIC | SD_REC_ARMED |
+                          (pins ? SD_REC_PIN : 0) | (timer ? SD_REC_TIMER : 0);
+  powman_hw->scratch[1] = slotPins;
+  powman_hw->scratch[2] = (uint32_t)powman_timer_get_ms();
   int rc;
   if (timer) {
-    if (pin) {
-      // the SDK's way to wake from either: arm the GPIO, sleep on the timer
-      powman_enable_gpio_wakeup(0, (uint32_t)r.wakePin, edge, high);
-    }
     rc = low_power_pstate_until_aon_timer(
         aon_timer_make_timeout_time_ms(r.durationMs), nullptr, nullptr);
   } else {
-    rc = low_power_pstate_until_gpio_pin_state((uint)r.wakePin, edge, high,
-                                               nullptr, nullptr);
+    // arms slot 0 again, with the same pin
+    const uint pin = sdFirstPin(pins);
+    const PinStatus on = sdWakeOn(r.pins, pin);
+    rc = low_power_pstate_until_gpio_pin_state(
+        pin, on == RISING || on == FALLING, on == HIGH || on == RISING, nullptr,
+        nullptr);
   }
   // Only reached if the power-down was refused
   powman_disable_all_wakeups();
@@ -373,13 +423,14 @@ static void __attribute__((constructor)) sdCaptureDeepWake(void) {
   if (!(powman_hw->chip_reset & POWMAN_CHIP_RESET_HAD_SWCORE_PD_BITS)) {
     return;
   }
-  // LAST_SWCORE_PWRUP: 1 = pwrup0 (the GPIO wake the SDK arms), 6 = alarm.
+  // LAST_SWCORE_PWRUP: 1..4 = pwrup0..3 (the pins, in slot order), 6 = alarm.
   // 0x40 is accepted too in case the field reads one-hot.
   const uint32_t src = powman_hw->last_swcore_pwrup;
   const uint32_t armed = rec & (SD_REC_PIN | SD_REC_TIMER);
   SleepyDogWake why = SLEEPYDOG_WAKE_NONE;
-  if (src == 1u) {
+  if (src >= 1u && src <= 4u) {
     why = SLEEPYDOG_WAKE_DEEP_PIN;
+    s_wokenBy = 1ULL << ((powman_hw->scratch[1] >> (8 * (src - 1))) & 0x3F);
   } else if (src == 6u || src == 0x40u) {
     why = SLEEPYDOG_WAKE_DEEP_TIMER;
   } else if (armed == SD_REC_PIN) {
@@ -412,13 +463,33 @@ static int sdDeepRP2040(const SleepyDogRPRequest &r) {
   // floating while parked
   keep |= 1ULL << CYW43_PIN_WL_REG_ON;
 #endif
-  watchdog_hw->scratch[0] =
-      SD_REC_MAGIC | SD_REC_ARMED | ((uint32_t)r.wakePin << SD_REC_PIN_SHIFT);
+  // LowPower arms one pin, the first. Arm the others here, and keep them from
+  // being parked with their input off, or they can't wake
+  const uint64_t pins = r.pins.all();
+  const uint first = sdFirstPin(pins);
+  const uint64_t others = pins & (pins - 1);
+  keep |= others;
   const bool wdt = sdWdtPause();
   LowPower.keepPins(keep);
   LowPower.setPinRestore(false); // rebooting anyway: leave them parked
-  const int rc = LowPower.dormantUntilPin((pin_size_t)r.wakePin, r.wakeOn);
+  for (uint64_t m = others; m; m &= m - 1) {
+    const uint pin = sdFirstPin(m);
+    gpio_set_dormant_irq_enabled(pin, sdEvent(r.pins, pin), true);
+  }
+  const int rc = LowPower.dormantUntilPin(first, sdWakeOn(r.pins, first));
+  // Which one? There is room to keep one pin across the reboot
+  uint woken = first;
+  for (uint64_t m = others; m; m &= m - 1) {
+    const uint pin = sdFirstPin(m);
+    const uint32_t status = io_bank0_hw->dormant_wake_irq_ctrl.ints[pin / 8];
+    if ((status >> (4 * (pin % 8))) & sdEvent(r.pins, pin)) {
+      woken = pin;
+    }
+    gpio_set_dormant_irq_enabled(pin, sdEvent(r.pins, pin), false);
+  }
   if (rc == 0) {
+    watchdog_hw->scratch[0] =
+        SD_REC_MAGIC | SD_REC_ARMED | (woken << SD_REC_PIN_SHIFT);
     watchdog_reboot(0, 0, 10);
     while (true) {
       tight_loop_contents();
@@ -427,7 +498,6 @@ static int sdDeepRP2040(const SleepyDogRPRequest &r) {
   // dormant refused: put everything back
   LowPower.setPinRestore(true);
   LowPower.keepPins(0);
-  watchdog_hw->scratch[0] = 0;
   sdWdtResume(wdt);
   sdSetResult(rc, SLEEPYDOG_WAKE_NONE, 0);
   return rc;
@@ -447,6 +517,7 @@ static void __attribute__((constructor)) sdCaptureDeepWake(void) {
   }
   s_reason = SLEEPYDOG_WAKE_DEEP_PIN;
   s_sleptMs = SLEEPYDOG_SLEPT_UNKNOWN;
+  s_wokenBy = 1ULL << ((rec >> SD_REC_PIN_SHIFT) & 0x1F);
 }
 #endif // PICO_RP2350
 
@@ -461,12 +532,19 @@ static void __attribute__((constructor)) sdCaptureDeepWake(void) {
 */
 /**************************************************************************/
 int sleepydog_rp_sleep(const SleepyDogRPRequest &r) {
-  const int rc = sdCheck(r);
+  int rc = sleepydog_check_sleep(r.deep, r.durationMs, r.pins);
+  // Only SLEEPYDOG_RADIO_MUST_BE_OFF refuses. By default a powered WiFi chip
+  // never blocks a sleep: the on-board LED of a Pico W is wired to that chip,
+  // so a plain blinky has it powered too. The sketch calls WiFi.powerOff()
+  // when it wants the lower current.
+  if (!rc && r.radio == SLEEPYDOG_RADIO_MUST_BE_OFF &&
+      sleepydog_rp_radio_on()) {
+    rc = SLEEPYDOG_ERR_RADIO_ON;
+  }
   if (rc) {
     sdSetResult(rc, SLEEPYDOG_WAKE_NONE, 0);
     return rc;
   }
-  sdSetupPin(r);
   if (!r.deep) {
     return sdLight(r);
   }
@@ -555,14 +633,8 @@ int sleepydog_rp_watchdog_sleep(int ms) {
   if (ms <= 0) {
     return 0;
   }
-  SleepyDogRPRequest r = {false,
-                          (uint32_t)ms,
-                          -1,
-                          LOW,
-                          SLEEPYDOG_PULL_KEEP,
-                          SLEEPYDOG_RADIO_IGNORE,
-                          0,
-                          0};
+  SleepyDogRPRequest r = {};
+  r.durationMs = (uint32_t)ms;
   if (sleepydog_rp_sleep(r) != SLEEPYDOG_OK) {
     sleep_ms((uint32_t)ms);
   }
@@ -588,7 +660,7 @@ int sleepydog_rp_legacy_dormant(int pin, PinStatus mode, uint32_t ms) {
                           : LowPower.dormantFor(ms);
   sdWdtResume(wdt);
   sdSetResult(rc, pin >= 0 ? SLEEPYDOG_WAKE_PIN : SLEEPYDOG_WAKE_TIMER,
-              LowPower.lastSleepMs());
+              LowPower.lastSleepMs(), pin >= 0 ? 1ULL << pin : 0);
   return rc;
 }
 
@@ -601,6 +673,44 @@ int sleepydog_rp_legacy_dormant(int pin, PinStatus mode, uint32_t ms) {
 */
 /**************************************************************************/
 bool sleepydog_rp_radio_on(void) { return false; }
+
+/**************************************************************************/
+/*!
+    @brief  Sleep is unavailable without the LowPower engine.
+    @param  deep
+            Ignored.
+    @param  ms
+            Ignored.
+    @param  pins
+            Ignored.
+    @return SLEEPYDOG_ERR_UNSUPPORTED
+*/
+/**************************************************************************/
+int sleepydog_check_sleep(bool deep, uint32_t ms, const SleepyDogPins &pins) {
+  (void)deep;
+  (void)ms;
+  (void)pins;
+  return SLEEPYDOG_ERR_UNSUPPORTED;
+}
+
+/**************************************************************************/
+/*!
+    @brief  Pin wake is unavailable without the LowPower engine.
+    @param  pin
+            Ignored.
+    @param  when
+            Ignored.
+    @param  pull
+            Ignored.
+    @return SLEEPYDOG_ERR_UNSUPPORTED
+*/
+/**************************************************************************/
+int sleepydog_setup_wake_pin(int &pin, int when, SleepyDogPull pull) {
+  (void)pin;
+  (void)when;
+  (void)pull;
+  return SLEEPYDOG_ERR_UNSUPPORTED;
+}
 
 /**************************************************************************/
 /*!

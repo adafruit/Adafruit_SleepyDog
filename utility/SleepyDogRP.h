@@ -23,15 +23,8 @@
 #define SLEEPYDOG_RP_H_
 
 #include "SleepyDogRPGate.h"
+#include "SleepyDogWake.h"
 #include <Arduino.h>
-
-/*! Pull applied to the wake pin before sleeping. */
-enum SleepyDogPull {
-  SLEEPYDOG_PULL_KEEP = 0, ///< leave the pin's pull-up/down as configured
-  SLEEPYDOG_PULL_NONE,     ///< disable both pulls (external pull fitted)
-  SLEEPYDOG_PULL_UP,       ///< internal pull-up (use with LOW / FALLING)
-  SLEEPYDOG_PULL_DOWN ///< internal pull-down (not with HIGH/RISING on RP2350)
-};
 
 /*! What a sleep requires of the on-board CYW43 WiFi/Bluetooth chip (Pico W,
  * Pico 2 W and other boards whose core definition has one). SleepyDog never
@@ -42,15 +35,6 @@ enum SleepyDogPull {
 enum SleepyDogRadio {
   SLEEPYDOG_RADIO_IGNORE = 0, ///< default: never refuse because of the radio
   SLEEPYDOG_RADIO_MUST_BE_OFF ///< refuse to sleep while the radio is powered
-};
-
-/*! What ended the last sleep. */
-enum SleepyDogWake {
-  SLEEPYDOG_WAKE_NONE = 0,   ///< no sleep yet, or the last sleep failed
-  SLEEPYDOG_WAKE_TIMER,      ///< light sleep ended by its timer
-  SLEEPYDOG_WAKE_PIN,        ///< light sleep ended by the wake pin
-  SLEEPYDOG_WAKE_DEEP_TIMER, ///< this boot is a deep sleep wake by the timer
-  SLEEPYDOG_WAKE_DEEP_PIN    ///< this boot is a deep sleep wake by the pin
 };
 
 /*! Capability bits, see sleepCapabilities(). */
@@ -76,27 +60,6 @@ enum SleepyDogKeepRunning {
   SLEEPYDOG_KEEP_DMA = 32   ///< DMA
 };
 
-/*! SleepyDog's own error codes. Every sleep call returns 0 on success, one
- * of these, or a Pico SDK PICO_ERROR_* code (all > -100) passed through from
- * LowPower / the SDK, e.g. PICO_ERROR_NOT_PERMITTED with FreeRTOS. */
-enum SleepyDogError {
-  SLEEPYDOG_OK = 0, ///< success
-  /*! this mode / wake combination is not available on this chip or core */
-  SLEEPYDOG_ERR_UNSUPPORTED = -100,
-  SLEEPYDOG_ERR_NO_WAKE_SOURCE = -101, ///< neither a duration nor a wake pin
-  SLEEPYDOG_ERR_BAD_PIN = -102,        ///< wake pin number out of range
-  SLEEPYDOG_ERR_BAD_WAKE_MODE = -103,  ///< not LOW, HIGH, RISING or FALLING
-  SLEEPYDOG_ERR_RADIO_ON = -104, ///< radio powered and policy is MUST_BE_OFF:
-                                 ///< call WiFi.powerOff() first
-  /*! RP2350-E9: internal pull-down with a HIGH/RISING wake is unreliable;
-   * use an external pull-down, or FALLING/LOW with a pull-up */
-  SLEEPYDOG_ERR_PULLDOWN_ERRATA = -105,
-  SLEEPYDOG_ERR_TOO_SHORT = -106 ///< deep sleep shorter than 10 ms
-};
-
-/*! Slept time when it cannot be measured (RP2040 dormant pin wake). */
-#define SLEEPYDOG_SLEPT_UNKNOWN 0xFFFFFFFFu
-
 /*! Number of 32-bit words persist() keeps across deep sleep and resets. */
 #define SLEEPYDOG_PERSIST_WORDS 2
 
@@ -104,9 +67,7 @@ enum SleepyDogError {
 struct SleepyDogRPRequest {
   bool deep;            ///< true = deep sleep (reboots on wake)
   uint32_t durationMs;  ///< timer wake after this many ms, 0 = no timer
-  int wakePin;          ///< GPIO to wake on, -1 = none
-  PinStatus wakeOn;     ///< LOW, HIGH, RISING or FALLING
-  SleepyDogPull pull;   ///< pull to apply to the wake pin
+  SleepyDogPins pins;   ///< GPIOs to wake on, may be empty
   SleepyDogRadio radio; ///< radio policy
   uint64_t keepPins;    ///< RP2040 deep sleep: GPIOs not parked
   uint32_t keepRunning; ///< light sleep: SLEEPYDOG_KEEP_* mask
@@ -114,9 +75,8 @@ struct SleepyDogRPRequest {
 
 int sleepydog_rp_sleep(const SleepyDogRPRequest &req);
 uint32_t sleepydog_rp_capabilities(void);
-int sleepydog_rp_wake_reason(uint32_t *sleptMs);
+int sleepydog_rp_wake_reason(uint32_t *sleptMs, uint64_t *pins);
 bool sleepydog_rp_persist(uint32_t *words, uint8_t count, bool write);
-const char *sleepydog_rp_error_string(int rc);
 bool sleepydog_rp_radio_on(void);
 void sleepydog_rp_wdt_note(int timeoutMs);
 int sleepydog_rp_watchdog_sleep(int ms);
