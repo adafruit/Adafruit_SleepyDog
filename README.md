@@ -55,7 +55,7 @@ Light sleep can wake on any GPIO, and on any number of them. Deep sleep has limi
 
 To check a pin at compile time: `static_assert(SLEEPYDOG_IS_DEEP_PIN(2), "GPIO 2 can't wake deep sleep");`
 
-RP2350 deep sleep: a pin must not be at its wake level when the sleep starts, edges included. The chip would refuse to power down, so `startSleep()` returns `SLEEPYDOG_ERR_PIN_ACTIVE`. `RISING` with a pull-up, or `FALLING` with a pull-down, is refused by `enableWakeup()`. A BOOT button that is also a GPIO (button 1 of a Fruit Jam) wakes a deep sleep into the bootloader, because it is still held when the board restarts.
+RP2350 deep sleep: no pin may be at its wake level, or past its edge, when the sleep starts; see *Wake pin* below.
 
 On ESP32xx `FALLING` is refused, but `RISING` can't be: it is the same value as `HIGH` there, and means `HIGH`. See the `MultiPinWake` example. The RP2040 / RP2350 requirements below apply here too.
 
@@ -124,7 +124,9 @@ Other calls:
 
 **Wake pin.**
 * The `pull` argument sets the pull without changing the pin's function. A UART RX pin can wake the board and stays a UART pin; add `SLEEPYDOG_KEEP_UART0` to receive the first byte intact. A pin that was never configured is made a GPIO input.
-* RP2350 erratum **E9**: an internal pull-down with a `HIGH` / `RISING` wake is unreliable, because the pin latches near 2 V. SleepyDog refuses it with `SLEEPYDOG_ERR_PULLDOWN_ERRATA`; that includes an unconfigured RP2350 pin, which resets with its pull-down on. Use an external pull-down with `SLEEPYDOG_PULL_NONE`, or a pull-up with `LOW` / `FALLING`.
+* RP2350 deep sleep: the pin must not be at its wake level when the sleep starts, edges included, or the chip refuses to power down. That returns `SLEEPYDOG_ERR_PIN_ACTIVE`. `RISING` with a pull-up and `FALLING` with a pull-down can never work and return `SLEEPYDOG_ERR_IDLE_EDGE`.
+* A BOOT button that is also a GPIO (button 1 of a Fruit Jam) wakes an RP2350 deep sleep into the bootloader, because it is still held when the board restarts.
+* RP2350 erratum **E9**, before chip stepping A4: an internal pull-down with a `HIGH` / `RISING` wake is unreliable, because the pin latches near 2 V. SleepyDog refuses it on those chips with `SLEEPYDOG_ERR_PULLDOWN_ERRATA`; that includes an unconfigured RP2350 pin, which resets with its pull-down on. Use an external pull-down with `SLEEPYDOG_PULL_NONE`, or a pull-up with `LOW` / `FALLING`.
 
 **WiFi (Pico W, Pico 2 W and other boards with an on-board CYW43).** SleepyDog never switches the WiFi chip and, by default, never refuses to sleep because of it. A powered chip keeps drawing current through the sleep (about 20 mA), so for the lowest current the sketch does: close sockets / MQTT, `WiFi.disconnect()`, `WiFi.powerOff()`, sleep. After a light sleep, `WiFi.powerOn(true)` re-joins; after a deep sleep the reboot starts WiFi from scratch.
 * The core powers the chip up as soon as WiFi **or the on-board LED** is used (the LED is wired to the WiFi chip), so a blinky sketch has it powered too. That doesn't block a sleep; it only costs current.

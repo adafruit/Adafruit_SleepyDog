@@ -72,7 +72,8 @@ enum SleepyDogPull {
   SLEEPYDOG_PULL_KEEP = 0, ///< leave the pull as the sketch configured it
   SLEEPYDOG_PULL_NONE,     ///< no internal pull (external resistor)
   SLEEPYDOG_PULL_UP,       ///< internal pull-up
-  SLEEPYDOG_PULL_DOWN ///< internal pull-down (not with HIGH/RISING on RP2350)
+  SLEEPYDOG_PULL_DOWN      ///< internal pull-down (RP2350 before A4: not with
+                           ///< HIGH/RISING)
 };
 
 /*! What ended the last sleep. */
@@ -96,21 +97,22 @@ enum SleepyDogError {
   SLEEPYDOG_ERR_BAD_WAKE_MODE = -103,  ///< not LOW, HIGH, RISING or FALLING
   SLEEPYDOG_ERR_RADIO_ON = -104, ///< radio powered and policy is MUST_BE_OFF:
                                  ///< call WiFi.powerOff() first
-  /*! RP2350-E9: internal pull-down with a HIGH/RISING wake is unreliable;
-   * use an external pull-down, or FALLING/LOW with a pull-up */
+  /*! RP2350-E9, before stepping A4: internal pull-down with a HIGH/RISING
+   * wake is unreliable; use an external pull-down, or FALLING/LOW with a
+   * pull-up */
   SLEEPYDOG_ERR_PULLDOWN_ERRATA = -105,
-  SLEEPYDOG_ERR_TOO_SHORT = -106,     ///< deep sleep shorter than 10 ms
-  SLEEPYDOG_ERR_TOO_MANY_PINS = -107, ///< RP2350 deep sleep: at most 4 pins
-  SLEEPYDOG_ERR_NOT_DEEP_PIN = -108,  ///< a pin can only wake light sleep
-  SLEEPYDOG_ERR_NO_DEEP_TIMER = -109, ///< RP2040 deep sleep has no timer
-  SLEEPYDOG_ERR_LEVEL_ONLY = -110,    ///< ESP32: wake on LOW or HIGH only
-  SLEEPYDOG_ERR_NO_PULL = -111,       ///< ESP32 GPIO 34-39 have no pulls
-  SLEEPYDOG_ERR_NOT_ENABLED = -112,   ///< enableWakeup() first
+  SLEEPYDOG_ERR_TOO_SHORT = -106, ///< deep sleep shorter than 10 ms
   /*! RP2350 deep sleep: a wake pin is already at its wake level */
-  SLEEPYDOG_ERR_PIN_ACTIVE = -113,
+  SLEEPYDOG_ERR_PIN_ACTIVE = -107,
   /*! RP2350 deep sleep: RISING needs a pin that idles low, FALLING one that
    * idles high */
-  SLEEPYDOG_ERR_IDLE_EDGE = -114
+  SLEEPYDOG_ERR_IDLE_EDGE = -108,
+  SLEEPYDOG_ERR_TOO_MANY_PINS = -109, ///< RP2350 deep sleep: at most 4 pins
+  SLEEPYDOG_ERR_NOT_DEEP_PIN = -110,  ///< a pin can only wake light sleep
+  SLEEPYDOG_ERR_NO_DEEP_TIMER = -111, ///< RP2040 deep sleep has no timer
+  SLEEPYDOG_ERR_LEVEL_ONLY = -112,    ///< ESP32: wake on LOW or HIGH only
+  SLEEPYDOG_ERR_NO_PULL = -113,       ///< ESP32 GPIO 34-39 have no pulls
+  SLEEPYDOG_ERR_NOT_ENABLED = -114    ///< enableWakeup() first
 };
 
 /*! A set of wake pins: one GPIO bit mask per condition. */

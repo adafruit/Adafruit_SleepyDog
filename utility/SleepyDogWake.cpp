@@ -81,7 +81,8 @@ int SleepyDogPins::add(int &pin, int when, SleepyDogPull pull) {
             Internal pull, applied now. Default: as the sketch configured it.
             ESP32 GPIO 34-39 have none. ESP32-C3 deep sleep always pulls away
             from the wake level (up for LOW, down for HIGH), whatever is set
-            here. RP2350: no pull-down with HIGH / RISING (erratum E9).
+            here. RP2350 before stepping A4: no pull-down with HIGH / RISING
+            (erratum E9).
     @return 0: the pin can wake light and deep sleep. SLEEPYDOG_LIGHT_ONLY (1):
             added, but enableWakeup(SLEEPYDOG_DEEP) will refuse it. Negative:
             not added, see sleepErrorString().
@@ -168,8 +169,9 @@ const char *sleepydog_error_string(int rc) {
     return "WiFi chip is powered and the radio policy is MUST_BE_OFF: call "
            "WiFi.powerOff() before sleeping";
   case SLEEPYDOG_ERR_PULLDOWN_ERRATA:
-    return "RP2350-E9: no internal pull-down with a HIGH/RISING wake; use an "
-           "external pull-down, or a pull-up with LOW/FALLING";
+    return "RP2350-E9 (before stepping A4): no internal pull-down with a "
+           "HIGH/RISING wake; use an external pull-down, or a pull-up with "
+           "LOW/FALLING";
   case SLEEPYDOG_ERR_TOO_SHORT:
     return "deep sleep must be at least 10 ms";
   case SLEEPYDOG_ERR_TOO_MANY_PINS:

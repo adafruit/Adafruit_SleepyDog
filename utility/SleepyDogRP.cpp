@@ -177,6 +177,12 @@ static void sdSetResult(int rc, SleepyDogWake why, uint32_t ms,
   s_wokenBy = s_reason == SLEEPYDOG_WAKE_PIN ? pins : 0;
 }
 
+#if PICO_RP2350
+// Erratum E9 (below) is fixed from stepping A4 on. The boot ROM version tells
+// the steppings apart; the chip version register reads the same for A3 and A4.
+static bool sdPadHasE9(void) { return rp2350_rom_version() < 4; }
+#endif
+
 /**************************************************************************/
 /*!
     @brief  Can this chip do this sleep? Nothing is changed.
@@ -254,7 +260,7 @@ int sleepydog_setup_wake_pin(int &pin, int when, SleepyDogPull pull) {
   // again at once and a RISING edge never comes back.  Checked against the
   // pad itself, so PULL_KEEP on a pin already pulled down (the reset state of
   // an unconfigured RP2350 pin) is caught too.
-  if ((when == HIGH || when == RISING) &&
+  if ((when == HIGH || when == RISING) && sdPadHasE9() &&
       (pull == SLEEPYDOG_PULL_DOWN ||
        (pull == SLEEPYDOG_PULL_KEEP && gpio_is_pulled_down(pin)))) {
     return SLEEPYDOG_ERR_PULLDOWN_ERRATA;
@@ -372,6 +378,7 @@ static int sdDeepRP2350(const SleepyDogRPRequest &r) {
   const bool timer = r.durationMs > 0;
   // Levels and edges alike: with the pin already there the wake fires as soon
   // as it is armed, and the chip then refuses to power down
+  busy_wait_us_32(100); // a pull may have been set just now
   const uint64_t levels = gpio_get_all64();
   if ((levels & (r.pins.high | r.pins.rise)) ||
       (~levels & (r.pins.low | r.pins.fall))) {
