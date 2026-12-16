@@ -181,7 +181,11 @@ static bool sdMapMode(PinStatus mode, bool *edge, bool *high) {
 
 // LowPower never touches the hardware watchdog: stop it for the sleep...
 static bool sdWdtPause(void) {
-  const bool on = (watchdog_hw->ctrl & WATCHDOG_CTRL_ENABLE_BITS) != 0;
+  // ENABLE stays set after a watchdog reboot (flashing a UF2 ends in one), with
+  // the count at 0: that watchdog is not running
+  const uint32_t ctrl = watchdog_hw->ctrl;
+  const bool on =
+      (ctrl & WATCHDOG_CTRL_ENABLE_BITS) && (ctrl & WATCHDOG_CTRL_TIME_BITS);
   if (on) {
     watchdog_disable();
   }
