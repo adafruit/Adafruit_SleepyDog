@@ -91,7 +91,12 @@ enum SleepyDogError {
   /*! RP2350-E9: internal pull-down with a HIGH/RISING wake is unreliable;
    * use an external pull-down, or FALLING/LOW with a pull-up */
   SLEEPYDOG_ERR_PULLDOWN_ERRATA = -105,
-  SLEEPYDOG_ERR_TOO_SHORT = -106 ///< deep sleep shorter than 10 ms
+  SLEEPYDOG_ERR_TOO_SHORT = -106, ///< deep sleep shorter than 10 ms
+  /*! RP2350 deep sleep: a wake pin is already at its wake level */
+  SLEEPYDOG_ERR_PIN_ACTIVE = -107,
+  /*! RP2350 deep sleep: RISING needs a pin that idles low, FALLING one that
+   * idles high */
+  SLEEPYDOG_ERR_IDLE_EDGE = -108
 };
 
 /*! Slept time when it cannot be measured (RP2040 dormant pin wake). */

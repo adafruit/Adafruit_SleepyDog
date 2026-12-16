@@ -60,7 +60,9 @@ void apiTest() {
                         SLEEPYDOG_ERR_BAD_WAKE_MODE,
                         SLEEPYDOG_ERR_RADIO_ON,
                         SLEEPYDOG_ERR_PULLDOWN_ERRATA,
-                        SLEEPYDOG_ERR_TOO_SHORT};
+                        SLEEPYDOG_ERR_TOO_SHORT,
+                        SLEEPYDOG_ERR_PIN_ACTIVE,
+                        SLEEPYDOG_ERR_IDLE_EDGE};
   for (int e : errors) {
     sink = Watchdog.sleepErrorString(e)[0];
   }
