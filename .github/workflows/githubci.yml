@@ -26,6 +26,7 @@ jobs:
           - picow_rp2350_tinyusb
           - feather_rp2040
           - feather_rp2350
+          - fruit_jam_tinyusb
           # TinyUSB host mode links with LowPower from core 6.5.0
           # (earlephilhower/arduino-pico#3639, #3644)
           - pico_rp2040_tinyusb_host
@@ -82,6 +83,53 @@ jobs:
         arduino-cli lib list
         fqbn=$(python3 -c "import sys; sys.path.insert(0, 'ci'); from all_platforms import ALL_PLATFORMS; print(ALL_PLATFORMS['${{ matrix.platform }}'][0])")
         arduino-cli compile -v --fqbn "$fqbn" examples/BasicUsage 2>&1 | grep -E 'Using library|Used library|Adafruit TinyUSB|Adafruit_TinyUSB_Arduino +[0-9]|LowPower' | sort -u
+
+    # Ready to flash, to try waking on the three buttons of a Fruit Jam
+    - name: MultiPinWake UF2 for Fruit Jam
+      if: matrix.platform == 'fruit_jam_tinyusb'
+      run: |
+        fqbn=$(python3 -c "import sys; sys.path.insert(0, 'ci'); from all_platforms import ALL_PLATFORMS; print(ALL_PLATFORMS['${{ matrix.platform }}'][0])")
+        mkdir -p uf2
+        for mode in LIGHT DEEP; do
+          arduino-cli compile --fqbn "$fqbn" --build-property "compiler.cpp.extra_flags=-DSLEEP_MODE=SLEEPYDOG_$mode" --output-dir "out/$mode" examples/MultiPinWake
+          cp "out/$mode/MultiPinWake.ino.uf2" "uf2/MultiPinWake-fruitjam-$mode.uf2"
+        done
+    - uses: actions/upload-artifact@v4
+      if: matrix.platform == 'fruit_jam_tinyusb'
+      with:
+        name: MultiPinWake-fruitjam
+        path: uf2/*.uf2
+
+  # ESP32 family: each chip below arms its deep sleep wake pins differently
+  # (the plain ESP32 is in main_platforms)
+  esp32:
+    name: esp32 ${{ matrix.platform }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          - feather_esp32s2
+          - metro_esp32s3
+          - qtpy_esp32c3
+          - feather_esp32c6
+
+    steps:
+    - uses: actions/setup-python@v4
+      with:
+        python-version: '3.x'
+    - uses: actions/checkout@v3
+    - uses: actions/checkout@v3
+      with:
+         repository: adafruit/ci-arduino
+         path: ci
+         ref: ci-wippersnapper
+
+    - name: pre-install
+      run: bash ci/actions_install.sh
+
+    - name: Build examples
+      run: python3 ci/build_platform.py ${{ matrix.platform }} --build_timeout 300
 
   build:
     runs-on: ubuntu-latest
