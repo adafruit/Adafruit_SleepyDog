@@ -81,6 +81,7 @@ void setup() {
   while (!Serial && millis() < 5000) {
     delay(10);
   }
+  delay(500); // or the serial monitor misses the first lines after a wake
   Serial.println("\nAdafruit SleepyDog multi-pin wake");
   printWakeReason(); // after a deep sleep
 
@@ -107,7 +108,7 @@ void loop() {
   }
   Serial.println("Sleeping: press a button to wake");
   Serial.flush();
-  delay(50);
+  delay(500);
 
   int rc = Watchdog.startSleep(); // SLEEPYDOG_DEEP: setup() runs next
   if (rc != SLEEPYDOG_OK) {
