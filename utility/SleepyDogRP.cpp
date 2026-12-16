@@ -373,14 +373,15 @@ static void __attribute__((constructor)) sdCaptureDeepWake(void) {
   if (!(powman_hw->chip_reset & POWMAN_CHIP_RESET_HAD_SWCORE_PD_BITS)) {
     return;
   }
-  // LAST_SWCORE_PWRUP: 1 = pwrup0 (the GPIO wake the SDK arms), 6 = alarm.
-  // 0x40 is accepted too in case the field reads one-hot.
+  // LAST_SWCORE_PWRUP is one-hot (as the SDK's own pico_low_power_test reads
+  // it; the register header's list looks like plain numbers): bit 1 = pwrup0
+  // (the GPIO wake the SDK arms), bit 6 = alarm
   const uint32_t src = powman_hw->last_swcore_pwrup;
   const uint32_t armed = rec & (SD_REC_PIN | SD_REC_TIMER);
   SleepyDogWake why = SLEEPYDOG_WAKE_NONE;
-  if (src == 1u) {
+  if (src & (1u << 1)) {
     why = SLEEPYDOG_WAKE_DEEP_PIN;
-  } else if (src == 6u || src == 0x40u) {
+  } else if (src & (1u << 6)) {
     why = SLEEPYDOG_WAKE_DEEP_TIMER;
   } else if (armed == SD_REC_PIN) {
     why = SLEEPYDOG_WAKE_DEEP_PIN;
