@@ -35,6 +35,9 @@
 #include <driver/rtc_io.h>
 #include <soc/rtc_io_reg.h>
 #endif
+#if defined(CONFIG_IDF_TARGET_ESP32)
+#include <soc/rtc_cntl_reg.h>
+#endif
 
 // Survives deep sleep: when it started, 0 = not asleep through SleepyDog
 static RTC_DATA_ATTR int64_t s_deepStartMs = 0;
@@ -100,6 +103,12 @@ int sleepydog_setup_wake_pin(int &pin, int when, SleepyDogPull pull) {
   if (gpio >= 34 &&
       (pull == SLEEPYDOG_PULL_UP || pull == SLEEPYDOG_PULL_DOWN)) {
     return SLEEPYDOG_ERR_NO_PULL;
+  }
+#endif
+#if SD_DEEP_RTCIO
+  // A reset just before a deep sleep can leave the pad held
+  if (rtc_gpio_is_valid_gpio((gpio_num_t)gpio)) {
+    rtc_gpio_hold_dis((gpio_num_t)gpio);
   }
 #endif
   if (pull == SLEEPYDOG_PULL_KEEP) {
@@ -222,6 +231,11 @@ static int sdSleep(bool deep, uint32_t ms, const SleepyDogPins &p) {
   const int64_t start = sdNowMs();
   if (deep && !err) {
     s_deepStartMs = start;
+#if defined(CONFIG_IDF_TARGET_ESP32)
+    // A light sleep sets this and ESP-IDF never clears it, on this chip only:
+    // a pin at its wake level then makes esp_deep_sleep_start() abort()
+    REG_CLR_BIT(RTC_CNTL_SLP_REJECT_CONF_REG, RTC_CNTL_GPIO_REJECT_EN);
+#endif
     esp_deep_sleep_start(); // does not return
   }
   uint64_t active = 0;
