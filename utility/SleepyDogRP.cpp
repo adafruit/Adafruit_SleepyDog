@@ -88,8 +88,9 @@ const char *sleepydog_rp_error_string(int rc) {
     return "WiFi chip is powered and the radio policy is MUST_BE_OFF: call "
            "WiFi.powerOff() before sleeping";
   case SLEEPYDOG_ERR_PULLDOWN_ERRATA:
-    return "RP2350-E9: no internal pull-down with a HIGH/RISING wake; use an "
-           "external pull-down, or a pull-up with LOW/FALLING";
+    return "RP2350-E9 (before stepping A4): no internal pull-down with a "
+           "HIGH/RISING wake; use an external pull-down, or a pull-up with "
+           "LOW/FALLING";
   case SLEEPYDOG_ERR_TOO_SHORT:
     return "deep sleep must be at least 10 ms";
   case SLEEPYDOG_ERR_PIN_ACTIVE:
@@ -214,6 +215,12 @@ static void sdSetResult(int rc, SleepyDogWake why, uint32_t ms) {
   s_sleptMs = rc ? 0 : ms;
 }
 
+#if PICO_RP2350
+// Erratum E9 (below) is fixed from stepping A4 on. The boot ROM version tells
+// the steppings apart; the chip version register reads the same for A3 and A4.
+static bool sdPadHasE9(void) { return rp2350_rom_version() < 4; }
+#endif
+
 // Validate a request; nothing is changed yet
 static int sdCheck(const SleepyDogRPRequest &r) {
 #if defined(__FREERTOS)
@@ -270,7 +277,7 @@ static int sdCheck(const SleepyDogRPRequest &r) {
   // again at once and a RISING edge never comes back.  Checked against the
   // pad itself, so PULL_KEEP on a pin already pulled down (the reset state of
   // an unconfigured RP2350 pin) is caught too.
-  if (pin && (r.wakeOn == HIGH || r.wakeOn == RISING)) {
+  if (pin && (r.wakeOn == HIGH || r.wakeOn == RISING) && sdPadHasE9()) {
     if (r.pull == SLEEPYDOG_PULL_DOWN ||
         (r.pull == SLEEPYDOG_PULL_KEEP && gpio_is_pulled_down(r.wakePin))) {
       return SLEEPYDOG_ERR_PULLDOWN_ERRATA;
