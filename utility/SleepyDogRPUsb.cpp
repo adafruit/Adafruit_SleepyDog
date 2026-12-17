@@ -99,7 +99,10 @@ static const tusb_rhport_init_t sdRhInit = {TUSB_ROLE_DEVICE, TUSB_SPEED_FULL};
 
 // USB task interrupts take the same lock with a try (they skip a turn when
 // it is held), so holding it keeps tud_task() off while the stack changes.
-// Bounded: a core 1 stopped while holding it must not hang the sleep.
+// The core's Serial takes it too (CoreMutex: waits if the other core holds
+// it, gives up at once if this core does), so while SleepyDog holds it a
+// loop1() can't print into a torn-down stack. Bounded: a core 1 stopped
+// while holding it must not hang the sleep.
 static bool sdUsbLock(void) {
   mutex_t *m = sdUsbMutex();
   return m && mutex_enter_timeout_ms(m, 100);
@@ -142,7 +145,8 @@ static void sdUsbHoldOff(uint32_t offAtUs) {
             and the SDK does not bring the stack back up after a dormant
             wake. Does nothing without a running device stack.
     @param  u
-            Receives what was changed, for sleepydog_rp_usb_restart().
+            Receives what was changed, for sleepydog_rp_usb_restart(). The
+            USB stack's lock stays held until then.
 */
 /**************************************************************************/
 void sleepydog_rp_usb_stop(SleepyDogRPUsb *u) {
@@ -152,9 +156,10 @@ void sleepydog_rp_usb_stop(SleepyDogRPUsb *u) {
     return;
   }
   u->wasAttached = sdUsbAttached();
-  const bool locked = sdUsbLock();
+  // held until restart() (or the reboot): with the core's stack, tud_deinit()
+  // leaves the "mounted" state set, so Serial would still try to send
+  u->locked = sdUsbLock();
   tud_deinit(0);
-  sdUsbUnlock(locked);
   u->stopped = true;
   u->offAtUs = time_us_32();
 #endif
@@ -180,7 +185,6 @@ void sleepydog_rp_usb_restart(SleepyDogRPUsb *u) {
   if (u->wasAttached) {
     sdUsbHoldOff(u->offAtUs);
   }
-  const bool locked = sdUsbLock();
   if (u->wasAttached) {
     tud_rhport_init(0, &sdRhInit);
   } else {
@@ -191,7 +195,8 @@ void sleepydog_rp_usb_restart(SleepyDogRPUsb *u) {
     hw_clear_bits(&usb_hw->sie_ctrl, USB_SIE_CTRL_PULLUP_EN_BITS);
     restore_interrupts(irqs);
   }
-  sdUsbUnlock(locked);
+  sdUsbUnlock(u->locked);
+  u->locked = false;
 #else
   (void)u;
 #endif
