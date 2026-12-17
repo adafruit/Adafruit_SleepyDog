@@ -18,6 +18,8 @@
 struct SleepyDogRPUsb {
   bool stopped;     ///< device stack torn down by sleepydog_rp_usb_stop()
   bool wasAttached; ///< the pull-up was on when the sleep started
+  bool detached;    ///< light sleep: SleepyDog turned the pull-up off
+  bool hostSaw;     ///< a host had the device enumerated when it detached
   bool watched;     ///< light sleep: USB interrupt held off, bus watched
   bool irqWasOn;    ///< USBCTRL_IRQ was enabled before the sleep
   uint32_t offAtUs; ///< time_us_32() when the pull-up went off

@@ -82,6 +82,12 @@ static const sd_tusb_rhport_init_t sdRhInit = {SD_TUSB_ROLE_DEVICE,
 #else
 // Pico SDK stack in the core: tusb.h and the core's USB lock
 #include <USB.h>
+// LowPower stops PLL_USB and clk_usb in light sleep while no host is using
+// the port (its usbInUse(): connected and not suspended), on RP2040 and on
+// the RP2350 Arm cores (its LP_LIGHT_SLEEP_CLOCKS)
+#if PICO_RP2040 || !defined(__riscv)
+#define SD_USB_LIGHT_GATES_CLOCK 1
+#endif
 static mutex_t *sdUsbMutex(void) { return &USB.mutex; }
 static const tusb_rhport_init_t sdRhInit = {TUSB_ROLE_DEVICE, TUSB_SPEED_FULL};
 #endif
@@ -204,6 +210,10 @@ void sleepydog_rp_usb_restart(SleepyDogRPUsb *u) {
             held off here too (LowPower and the SDK only re-enable what was
             enabled when the sleep started), and light_end() looks at the bus
             before the stack runs again.
+
+            With the core's Pico SDK stack, LowPower also stops the USB clock
+            while no host is using the port (not connected, or suspended);
+            the device is then detached for the sleep instead.
     @param  u
             Receives what was changed, for sleepydog_rp_usb_light_end().
 */
@@ -215,6 +225,18 @@ void sleepydog_rp_usb_light_begin(SleepyDogRPUsb *u) {
     return; // no device stack, or the sketch detached it: leave it alone
   }
   u->wasAttached = true;
+#if defined(SD_USB_LIGHT_GATES_CLOCK)
+  if (!(tud_connected() && !tud_suspended())) {
+    // LowPower is about to stop the USB clock: an unclocked device can't
+    // even see a bus reset, so a host that comes (cable plugged in, PC woken
+    // from sleep) would meet a dead device. Detach for the sleep instead.
+    u->hostSaw = tud_connected(); // suspended: the host has it enumerated
+    hw_clear_bits(&usb_hw->sie_ctrl, USB_SIE_CTRL_PULLUP_EN_BITS);
+    u->detached = true;
+    u->offAtUs = time_us_32();
+    return;
+  }
+#endif
   u->watched = true;
   u->irqWasOn = irq_is_enabled(USBCTRL_IRQ);
   irq_set_enabled(USBCTRL_IRQ, false);
@@ -223,10 +245,13 @@ void sleepydog_rp_usb_light_begin(SleepyDogRPUsb *u) {
 
 /**************************************************************************/
 /*!
-    @brief  After a light sleep. If the host reset the port while the device
-            slept, and it may have given up (the device still had an address,
-            or the sleep was at least SD_USB_HEAL_MIN_SLEEP_MS), the device
-            is detached, the stack handles the reset, and after
+    @brief  After a light sleep. A device detached for the sleep (core's
+            stack, USB clock stopped) is attached again, after
+            SD_USB_MIN_OFF_MS in all if a host had it enumerated. If the
+            host reset the port while the device slept, and it may have
+            given up (the device still had an address, or the sleep was at
+            least SD_USB_HEAL_MIN_SLEEP_MS), the device is detached, the
+            stack handles the reset, and after
             SD_USB_MIN_OFF_MS it is attached again: the host sees a clean
             unplug and replug and enumerates afresh. Otherwise the USB
             interrupt is simply given back.
@@ -238,6 +263,14 @@ void sleepydog_rp_usb_light_begin(SleepyDogRPUsb *u) {
 /**************************************************************************/
 void sleepydog_rp_usb_light_end(SleepyDogRPUsb *u, uint32_t sleptMs) {
 #if SD_USB_DEVICE
+  if (u->detached) {
+    u->detached = false;
+    if (u->hostSaw) {
+      sdUsbHoldOff(u->offAtUs); // the host saw it leave
+    }
+    hw_set_bits(&usb_hw->sie_ctrl, USB_SIE_CTRL_PULLUP_EN_BITS);
+    return;
+  }
   if (!u->watched) {
     return;
   }
