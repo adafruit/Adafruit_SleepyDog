@@ -93,8 +93,10 @@ static const tusb_rhport_init_t sdRhInit = {TUSB_ROLE_DEVICE, TUSB_SPEED_FULL};
 #endif
 
 /*! Shortest time the pull-up stays off when SleepyDog detaches the device
- * and attaches it again in place, so the host sees a clean unplug. A host
- * debounces an attach for 100 ms (USB 2.0 TATTDB). Provisional. */
+ * and attaches it again in place, so the host sees a clean unplug. A hub
+ * sees a disconnect after 2.5 us of SE0 (USB 2.0 TDDIS); this is far longer,
+ * the length of a host's attach debounce (TATTDB, 100 ms), to give its
+ * software time to handle the unplug. Provisional. */
 #define SD_USB_MIN_OFF_MS 100
 
 // USB task interrupts take the same lock with a try (they skip a turn when
