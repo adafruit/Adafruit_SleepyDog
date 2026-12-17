@@ -20,7 +20,7 @@ struct SleepyDogRPUsb {
   bool wasAttached; ///< the pull-up was on when the sleep started
   bool locked;      ///< SleepyDog holds the USB stack's lock
   bool detached;    ///< light sleep: SleepyDog turned the pull-up off
-  bool hostSaw;     ///< re-attach only after SD_USB_MIN_OFF_MS in all
+  bool hostSaw;     ///< re-attach only after SDG_USB_MIN_OFF_MS in all
   bool watched;     ///< light sleep: USB interrupt held off, bus watched
   bool irqWasOn;    ///< USBCTRL_IRQ was enabled before the sleep
   uint32_t offAtUs; ///< time_us_32() when the pull-up went off

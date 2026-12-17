@@ -32,12 +32,12 @@
 #if SLEEPYDOG_RP_LOWPOWER && !defined(NO_USB) &&                               \
     !(defined(USE_TINYUSB) && defined(USE_TINYUSB_HOST)) &&                    \
     !defined(__FREERTOS)
-#define SD_USB_DEVICE 1
+#define SDG_USB_DEVICE 1
 #else
-#define SD_USB_DEVICE 0
+#define SDG_USB_DEVICE 0
 #endif
 
-#if SD_USB_DEVICE
+#if SDG_USB_DEVICE
 #include <hardware/irq.h>
 #include <hardware/structs/resets.h>
 #include <hardware/structs/usb.h>
@@ -52,33 +52,33 @@
 // tusb_speed_t with the same value range, so they get the same size under any
 // -fshort-enums setting.
 typedef enum {
-  SD_TUSB_ROLE_INVALID = 0,
-  SD_TUSB_ROLE_DEVICE = 1,
-  SD_TUSB_ROLE_HOST = 2
-} sd_tusb_role_t;
+  SDG_TUSB_ROLE_INVALID = 0,
+  SDG_TUSB_ROLE_DEVICE = 1,
+  SDG_TUSB_ROLE_HOST = 2
+} sdg_tusb_role_t;
 typedef enum {
-  SD_TUSB_SPEED_FULL = 0,
-  SD_TUSB_SPEED_LOW = 1,
-  SD_TUSB_SPEED_HIGH = 2,
-  SD_TUSB_SPEED_AUTO = 0xaa,
-  SD_TUSB_SPEED_INVALID = 0xff
-} sd_tusb_speed_t;
+  SDG_TUSB_SPEED_FULL = 0,
+  SDG_TUSB_SPEED_LOW = 1,
+  SDG_TUSB_SPEED_HIGH = 2,
+  SDG_TUSB_SPEED_AUTO = 0xaa,
+  SDG_TUSB_SPEED_INVALID = 0xff
+} sdg_tusb_speed_t;
 typedef struct {
-  sd_tusb_role_t role;
-  sd_tusb_speed_t speed;
-} sd_tusb_rhport_init_t;
+  sdg_tusb_role_t role;
+  sdg_tusb_speed_t speed;
+} sdg_tusb_rhport_init_t;
 extern "C" {
 bool tud_inited(void);
 bool tud_deinit(uint8_t rhport);
-bool tud_rhport_init(uint8_t rhport, const sd_tusb_rhport_init_t *rh_init);
+bool tud_rhport_init(uint8_t rhport, const sdg_tusb_rhport_init_t *rh_init);
 }
 // The library's USB lock (Adafruit_TinyUSB_rp2040.cpp), taken by its USB
 // task interrupt before every tud_task(). Weak: if a later library renames
 // it, the address is NULL and the teardown runs without it (as the SDK's).
 extern mutex_t __usb_mutex __attribute__((weak));
 static mutex_t *sdUsbMutex(void) { return &__usb_mutex; }
-static const sd_tusb_rhport_init_t sdRhInit = {SD_TUSB_ROLE_DEVICE,
-                                               SD_TUSB_SPEED_FULL};
+static const sdg_tusb_rhport_init_t sdRhInit = {SDG_TUSB_ROLE_DEVICE,
+                                                SDG_TUSB_SPEED_FULL};
 #else
 // Pico SDK stack in the core: tusb.h and the core's USB lock
 #include <USB.h>
@@ -86,7 +86,7 @@ static const sd_tusb_rhport_init_t sdRhInit = {SD_TUSB_ROLE_DEVICE,
 // the port (its usbInUse(): connected and not suspended), on RP2040 and on
 // the RP2350 Arm cores (its LP_LIGHT_SLEEP_CLOCKS)
 #if PICO_RP2040 || !defined(__riscv)
-#define SD_USB_LIGHT_GATES_CLOCK 1
+#define SDG_USB_LIGHT_GATES_CLOCK 1
 #endif
 static mutex_t *sdUsbMutex(void) { return &USB.mutex; }
 static const tusb_rhport_init_t sdRhInit = {TUSB_ROLE_DEVICE, TUSB_SPEED_FULL};
@@ -97,7 +97,7 @@ static const tusb_rhport_init_t sdRhInit = {TUSB_ROLE_DEVICE, TUSB_SPEED_FULL};
  * sees a disconnect after 2.5 us of SE0 (USB 2.0 TDDIS); this is far longer,
  * the length of a host's attach debounce (TATTDB, 100 ms), to give its
  * software time to handle the unplug. Provisional. */
-#define SD_USB_MIN_OFF_MS 100
+#define SDG_USB_MIN_OFF_MS 100
 
 // USB task interrupts take the same lock with a try (they skip a turn when
 // it is held), so holding it keeps tud_task() off while the stack changes.
@@ -130,15 +130,15 @@ static bool sdUsbAttached(void) {
  * requests went unanswered that long and it may have given up. Shorter
  * sleeps leave it to the host's own retries, so a sketch that sleeps in
  * short steps can still be enumerated. Provisional. */
-#define SD_USB_HEAL_MIN_SLEEP_MS 1000
+#define SDG_USB_HEAL_MIN_SLEEP_MS 1000
 
-// Wait until the pull-up has been off for SD_USB_MIN_OFF_MS
+// Wait until the pull-up has been off for SDG_USB_MIN_OFF_MS
 static void sdUsbHoldOff(uint32_t offAtUs) {
-  while (time_us_32() - offAtUs < SD_USB_MIN_OFF_MS * 1000u) {
+  while (time_us_32() - offAtUs < SDG_USB_MIN_OFF_MS * 1000u) {
     tight_loop_contents();
   }
 }
-#endif // SD_USB_DEVICE
+#endif // SDG_USB_DEVICE
 
 /**************************************************************************/
 /*!
@@ -153,7 +153,7 @@ static void sdUsbHoldOff(uint32_t offAtUs) {
 /**************************************************************************/
 void sleepydog_rp_usb_stop(SleepyDogRPUsb *u) {
   memset(u, 0, sizeof(*u));
-#if SD_USB_DEVICE
+#if SDG_USB_DEVICE
   if (!tud_inited()) {
     return;
   }
@@ -172,14 +172,14 @@ void sleepydog_rp_usb_stop(SleepyDogRPUsb *u) {
     @brief  After a sleep that returned (light-resume dormant, or a refused
             deep sleep): bring the USB device stack back up as it was. If the
             device was attached the host has seen it leave, so the pull-up
-            stays off for at least SD_USB_MIN_OFF_MS in all. If the sketch
+            stays off for at least SDG_USB_MIN_OFF_MS in all. If the sketch
             had detached it, it is detached again straight away.
     @param  u
             What sleepydog_rp_usb_stop() changed.
 */
 /**************************************************************************/
 void sleepydog_rp_usb_restart(SleepyDogRPUsb *u) {
-#if SD_USB_DEVICE
+#if SDG_USB_DEVICE
   if (!u->stopped) {
     return;
   }
@@ -236,7 +236,7 @@ void sleepydog_rp_usb_restart(SleepyDogRPUsb *u) {
 /**************************************************************************/
 void sleepydog_rp_usb_light_begin(SleepyDogRPUsb *u, bool untimed) {
   memset(u, 0, sizeof(*u));
-#if SD_USB_DEVICE
+#if SDG_USB_DEVICE
   if (!tud_inited() || !sdUsbAttached()) {
     return; // no device stack, or the sketch detached it: leave it alone
   }
@@ -244,7 +244,7 @@ void sleepydog_rp_usb_light_begin(SleepyDogRPUsb *u, bool untimed) {
   // No timer: the host could go unanswered for any length of time
   bool detach = untimed;
   bool holdOff = detach;
-#if defined(SD_USB_LIGHT_GATES_CLOCK)
+#if defined(SDG_USB_LIGHT_GATES_CLOCK)
   // LowPower makes the same test later, after core 1 is idled. tud_task()
   // (run from a 1 ms alarm) changes the answer when it handles a bus reset,
   // so keep it off until the sleep is over and both tests agree.
@@ -282,14 +282,14 @@ void sleepydog_rp_usb_light_begin(SleepyDogRPUsb *u, bool untimed) {
 /*!
     @brief  After a light sleep. A device detached for the sleep (a long
             sleep, or the core's stack with the USB clock stopped) is
-            attached again, after SD_USB_MIN_OFF_MS in all (for the clock
+            attached again, after SDG_USB_MIN_OFF_MS in all (for the clock
             case only if a host had it enumerated). SleepyDog never waits
             for the host to enumerate it. If the
             host reset the port while the device slept, and it may have
             given up (the device still had an address, or the sleep was at
-            least SD_USB_HEAL_MIN_SLEEP_MS), the device is detached, the
+            least SDG_USB_HEAL_MIN_SLEEP_MS), the device is detached, the
             stack handles the reset, and after
-            SD_USB_MIN_OFF_MS it is attached again: the host sees a clean
+            SDG_USB_MIN_OFF_MS it is attached again: the host sees a clean
             unplug and replug and enumerates afresh. Otherwise the USB
             interrupt is simply given back.
     @param  u
@@ -299,7 +299,7 @@ void sleepydog_rp_usb_light_begin(SleepyDogRPUsb *u, bool untimed) {
 */
 /**************************************************************************/
 void sleepydog_rp_usb_light_end(SleepyDogRPUsb *u, uint32_t sleptMs) {
-#if SD_USB_DEVICE
+#if SDG_USB_DEVICE
   sdUsbUnlock(u->locked);
   u->locked = false;
   if (u->detached) {
@@ -317,7 +317,7 @@ void sleepydog_rp_usb_light_end(SleepyDogRPUsb *u, uint32_t sleptMs) {
   const bool missedReset =
       (usb_hw->sie_status & USB_SIE_STATUS_BUS_RESET_BITS) &&
       ((usb_hw->dev_addr_ctrl & USB_ADDR_ENDP_ADDRESS_BITS) ||
-       sleptMs >= SD_USB_HEAL_MIN_SLEEP_MS) &&
+       sleptMs >= SDG_USB_HEAL_MIN_SLEEP_MS) &&
       sdUsbAttached();
   uint32_t offAtUs = 0;
   if (missedReset) {
