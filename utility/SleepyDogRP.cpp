@@ -54,7 +54,7 @@ static uint32_t s_sleptMs = 0;
 static uint64_t s_wokenBy = 0; // GPIOs that ended it
 
 // persist(): marker word saying the user words are valid
-#define SD_PERSIST_MAGIC 0x5D0DDA7Au
+#define SDG_PERSIST_MAGIC 0x5D0DDA7Au
 
 /**************************************************************************/
 /*!
@@ -95,16 +95,16 @@ int sleepydog_rp_wake_reason(uint32_t *sleptMs, uint64_t *pins) {
 // Deep sleep wake record in powman scratch 0..2 (the SDK owns 6 and 7):
 //   [0] magic | flags   [1] wake pins, 8 bits per powman slot   [2] AON ms at
 //   start
-#define SD_REC_MAGIC 0x5D060000u
-#define SD_REC_MAGIC_MASK 0xFFFF0000u
-#define SD_REC_ARMED 0x1u
-#define SD_REC_PIN 0x2u
-#define SD_REC_TIMER 0x4u
-#define SD_REC_EARLY 0x8u // woken while going to sleep: cause in bits 8..14
-#define SD_REC_CAUSE_SHIFT 8
-#define SD_WDT_MAX_MS 16777
+#define SDG_REC_MAGIC 0x5D060000u
+#define SDG_REC_MAGIC_MASK 0xFFFF0000u
+#define SDG_REC_ARMED 0x1u
+#define SDG_REC_PIN 0x2u
+#define SDG_REC_TIMER 0x4u
+#define SDG_REC_EARLY 0x8u // woken while going to sleep: cause in bits 8..14
+#define SDG_REC_CAUSE_SHIFT 8
+#define SDG_WDT_MAX_MS 16777
 #else
-#define SD_WDT_MAX_MS 8388
+#define SDG_WDT_MAX_MS 8388
 #endif
 
 /**************************************************************************/
@@ -166,7 +166,7 @@ static bool sdWdtPause(void) {
 // was enabled outside SleepyDog and the timeout is unknown)
 static void sdWdtResume(bool wasOn) {
   if (wasOn) {
-    watchdog_enable(s_wdtTimeoutMs > 0 ? s_wdtTimeoutMs : SD_WDT_MAX_MS, true);
+    watchdog_enable(s_wdtTimeoutMs > 0 ? s_wdtTimeoutMs : SDG_WDT_MAX_MS, true);
   }
 }
 
@@ -401,8 +401,9 @@ static int sdDeepRP2350(const SleepyDogRPRequest &r) {
                               on == HIGH || on == RISING);
     slotPins |= (uint32_t)pin << (8 * slot);
   }
-  powman_hw->scratch[0] = SD_REC_MAGIC | SD_REC_ARMED |
-                          (pins ? SD_REC_PIN : 0) | (timer ? SD_REC_TIMER : 0);
+  powman_hw->scratch[0] = SDG_REC_MAGIC | SDG_REC_ARMED |
+                          (pins ? SDG_REC_PIN : 0) |
+                          (timer ? SDG_REC_TIMER : 0);
   powman_hw->scratch[1] = slotPins;
   powman_hw->scratch[2] = (uint32_t)powman_timer_get_ms();
   // The SDK returns with interrupts off if the power-down is refused
@@ -426,7 +427,7 @@ static int sdDeepRP2350(const SleepyDogRPRequest &r) {
   if (rc == PICO_ERROR_PRECONDITION_NOT_MET && pending) {
     // A pin or the timer fired on the way down. USB is off by now: restart, as
     // after any other deep sleep wake
-    powman_hw->scratch[0] |= SD_REC_EARLY | (pending << SD_REC_CAUSE_SHIFT);
+    powman_hw->scratch[0] |= SDG_REC_EARLY | (pending << SDG_REC_CAUSE_SHIFT);
     watchdog_reboot(0, 0, 10);
     while (true) {
       tight_loop_contents();
@@ -451,11 +452,11 @@ static int sdDeepRP2350(const SleepyDogRPRequest &r) {
 // later RUN-pin or watchdog reset is never reported as a deep sleep wake.
 static void __attribute__((constructor)) sdCaptureDeepWake(void) {
   const uint32_t rec = powman_hw->scratch[0];
-  if ((rec & SD_REC_MAGIC_MASK) != SD_REC_MAGIC || !(rec & SD_REC_ARMED)) {
+  if ((rec & SDG_REC_MAGIC_MASK) != SDG_REC_MAGIC || !(rec & SDG_REC_ARMED)) {
     return;
   }
   powman_hw->scratch[0] = 0;
-  const bool early = rec & SD_REC_EARLY;
+  const bool early = rec & SDG_REC_EARLY;
   if (!early &&
       !(powman_hw->chip_reset & POWMAN_CHIP_RESET_HAD_SWCORE_PD_BITS)) {
     return;
@@ -463,9 +464,9 @@ static void __attribute__((constructor)) sdCaptureDeepWake(void) {
   // LAST_SWCORE_PWRUP is one-hot (as the SDK's own pico_low_power_test reads
   // it; the register header's list looks like plain numbers): bits 1..4 =
   // pwrup0..3, the pins in slot order, bit 6 = alarm
-  const uint32_t src =
-      early ? (rec >> SD_REC_CAUSE_SHIFT) & 0x7F : powman_hw->last_swcore_pwrup;
-  const uint32_t armed = rec & (SD_REC_PIN | SD_REC_TIMER);
+  const uint32_t src = early ? (rec >> SDG_REC_CAUSE_SHIFT) & 0x7F
+                             : powman_hw->last_swcore_pwrup;
+  const uint32_t armed = rec & (SDG_REC_PIN | SDG_REC_TIMER);
   SleepyDogWake why = SLEEPYDOG_WAKE_NONE;
   for (uint slot = 0; slot < SLEEPYDOG_DEEP_PINS_MAX; slot++) {
     if (src & (2u << slot)) {
@@ -477,9 +478,9 @@ static void __attribute__((constructor)) sdCaptureDeepWake(void) {
     // a pin, found above
   } else if (src & (1u << 6)) {
     why = SLEEPYDOG_WAKE_DEEP_TIMER;
-  } else if (armed == SD_REC_PIN) {
+  } else if (armed == SDG_REC_PIN) {
     why = SLEEPYDOG_WAKE_DEEP_PIN;
-  } else if (armed == SD_REC_TIMER) {
+  } else if (armed == SDG_REC_TIMER) {
     why = SLEEPYDOG_WAKE_DEEP_TIMER;
   }
   if (why != SLEEPYDOG_WAKE_NONE) {
@@ -491,10 +492,10 @@ static void __attribute__((constructor)) sdCaptureDeepWake(void) {
 
 // Deep sleep wake record in watchdog scratch 0 (scratch 4..7 belong to the
 // SDK / bootrom, 1..3 hold the persist() words): magic | flags | pin << 8
-#define SD_REC_MAGIC 0x5D040000u
-#define SD_REC_MAGIC_MASK 0xFFFF0000u
-#define SD_REC_ARMED 0x1u
-#define SD_REC_PIN_SHIFT 8
+#define SDG_REC_MAGIC 0x5D040000u
+#define SDG_REC_MAGIC_MASK 0xFFFF0000u
+#define SDG_REC_ARMED 0x1u
+#define SDG_REC_PIN_SHIFT 8
 
 // Deep sleep on RP2040: dormant until the pin (oscillators stopped, unused
 // pins parked in a low-leakage state), then a watchdog reboot, so it behaves
@@ -537,7 +538,7 @@ static int sdDeepRP2040(const SleepyDogRPRequest &r) {
   }
   if (rc == 0) {
     watchdog_hw->scratch[0] =
-        SD_REC_MAGIC | SD_REC_ARMED | (woken << SD_REC_PIN_SHIFT);
+        SDG_REC_MAGIC | SDG_REC_ARMED | (woken << SDG_REC_PIN_SHIFT);
     watchdog_reboot(0, 0, 10);
     while (true) {
       tight_loop_contents();
@@ -556,7 +557,7 @@ static int sdDeepRP2040(const SleepyDogRPRequest &r) {
 // time is unknown).  Accepted only after a watchdog reboot, cleared once read.
 static void __attribute__((constructor)) sdCaptureDeepWake(void) {
   const uint32_t rec = watchdog_hw->scratch[0];
-  if ((rec & SD_REC_MAGIC_MASK) != SD_REC_MAGIC || !(rec & SD_REC_ARMED)) {
+  if ((rec & SDG_REC_MAGIC_MASK) != SDG_REC_MAGIC || !(rec & SDG_REC_ARMED)) {
     return;
   }
   watchdog_hw->scratch[0] = 0;
@@ -565,7 +566,7 @@ static void __attribute__((constructor)) sdCaptureDeepWake(void) {
   }
   s_reason = SLEEPYDOG_WAKE_DEEP_PIN;
   s_sleptMs = SLEEPYDOG_SLEPT_UNKNOWN;
-  s_wokenBy = 1ULL << ((rec >> SD_REC_PIN_SHIFT) & 0x1F);
+  s_wokenBy = 1ULL << ((rec >> SDG_REC_PIN_SHIFT) & 0x1F);
 }
 #endif // PICO_RP2350
 
@@ -657,10 +658,10 @@ bool sleepydog_rp_persist(uint32_t *words, uint8_t count, bool write) {
     for (uint8_t i = 0; i < SLEEPYDOG_PERSIST_WORDS; i++) {
       store[i] = i < count ? words[i] : 0;
     }
-    *mark = SD_PERSIST_MAGIC;
+    *mark = SDG_PERSIST_MAGIC;
     return true;
   }
-  const bool valid = *mark == SD_PERSIST_MAGIC;
+  const bool valid = *mark == SDG_PERSIST_MAGIC;
   for (uint8_t i = 0; i < count; i++) {
     words[i] = valid ? store[i] : 0;
   }
