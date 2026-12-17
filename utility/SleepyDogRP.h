@@ -79,7 +79,6 @@ int sleepydog_rp_wake_reason(uint32_t *sleptMs, uint64_t *pins);
 bool sleepydog_rp_persist(uint32_t *words, uint8_t count, bool write);
 bool sleepydog_rp_radio_on(void);
 void sleepydog_rp_wdt_note(int timeoutMs);
-int sleepydog_rp_watchdog_sleep(int ms);
 int sleepydog_rp_legacy_dormant(int pin, PinStatus mode, uint32_t ms);
 
 #endif // SLEEPYDOG_RP_H_
