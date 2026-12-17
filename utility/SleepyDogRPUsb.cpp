@@ -231,6 +231,10 @@ void sleepydog_rp_usb_light_begin(SleepyDogRPUsb *u) {
   }
   u->wasAttached = true;
 #if defined(SD_USB_LIGHT_GATES_CLOCK)
+  // LowPower makes the same test later, after core 1 is idled. tud_task()
+  // (run from a 1 ms alarm) changes the answer when it handles a bus reset,
+  // so keep it off until the sleep is over and both tests agree.
+  u->locked = sdUsbLock();
   if (!(tud_connected() && !tud_suspended())) {
     // LowPower is about to stop the USB clock: an unclocked device can't
     // even see a bus reset, so a host that comes (cable plugged in, PC woken
@@ -268,6 +272,8 @@ void sleepydog_rp_usb_light_begin(SleepyDogRPUsb *u) {
 /**************************************************************************/
 void sleepydog_rp_usb_light_end(SleepyDogRPUsb *u, uint32_t sleptMs) {
 #if SD_USB_DEVICE
+  sdUsbUnlock(u->locked);
+  u->locked = false;
   if (u->detached) {
     u->detached = false;
     if (u->hostSaw) {
