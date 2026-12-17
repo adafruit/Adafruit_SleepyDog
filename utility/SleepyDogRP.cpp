@@ -304,12 +304,16 @@ static void sdSetupPin(const SleepyDogRPRequest &r) {
   gpio_set_input_enabled(pin, true);
 }
 
-// Light sleep: LowPower resumes in place and never parks pins
+// Light sleep: LowPower resumes in place and never parks pins.  The USB
+// device stays attached; see sleepydog_rp_usb_light_begin() for how a host
+// reset that comes while it sleeps is dealt with.
 static int sdLight(const SleepyDogRPRequest &r) {
   const bool pin = r.wakePin >= 0;
   const bool timer = r.durationMs > 0;
   LowPower.keepRunning(r.keepRunning);
   const bool wdt = sdWdtPause();
+  SleepyDogRPUsb usb;
+  sleepydog_rp_usb_light_begin(&usb);
   int rc;
   if (pin && timer) {
     rc = LowPower.sleepUntilPin((pin_size_t)r.wakePin, r.wakeOn, r.durationMs);
@@ -319,6 +323,8 @@ static int sdLight(const SleepyDogRPRequest &r) {
     rc = LowPower.sleepFor(r.durationMs);
   }
   LowPower.keepRunning(0);
+  // before the watchdog is re-armed: this may hold USB off for 100 ms
+  sleepydog_rp_usb_light_end(&usb, LowPower.lastSleepMs());
   sdWdtResume(wdt);
   sdSetResult(rc,
               LowPower.wakeReason() == LowPowerClass::WAKE_PIN

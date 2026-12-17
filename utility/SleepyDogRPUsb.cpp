@@ -38,6 +38,7 @@
 #endif
 
 #if SD_USB_DEVICE
+#include <hardware/irq.h>
 #include <hardware/structs/resets.h>
 #include <hardware/structs/usb.h>
 #include <hardware/sync.h>
@@ -113,6 +114,13 @@ static bool sdUsbAttached(void) {
          (usb_hw->sie_ctrl & USB_SIE_CTRL_PULLUP_EN_BITS);
 }
 
+/*! A light sleep at least this long that missed a host bus reset ends with
+ * a re-enumeration even if the device had no address yet: the host's
+ * requests went unanswered that long and it may have given up. Shorter
+ * sleeps leave it to the host's own retries, so a sketch that sleeps in
+ * short steps can still be enumerated. Provisional. */
+#define SD_USB_HEAL_MIN_SLEEP_MS 1000
+
 // Wait until the pull-up has been off for SD_USB_MIN_OFF_MS
 static void sdUsbHoldOff(uint32_t offAtUs) {
   while (time_us_32() - offAtUs < SD_USB_MIN_OFF_MS * 1000u) {
@@ -180,6 +188,79 @@ void sleepydog_rp_usb_restart(SleepyDogRPUsb *u) {
   sdUsbUnlock(locked);
 #else
   (void)u;
+#endif
+}
+
+/**************************************************************************/
+/*!
+    @brief  Before a light sleep. Light sleep keeps the USB controller
+            clocked (where a host uses it) but masks its interrupt, so the
+            device stays attached and the hardware acknowledges the host's
+            requests, but nothing answers them. If the host resets the port
+            meanwhile, the device keeps its old address (only software clears
+            it), the host's requests to address 0 go unanswered, and after
+            its retries the host gives the port up ("Device Descriptor
+            Request Failed") and never tries again. So the USB interrupt is
+            held off here too (LowPower and the SDK only re-enable what was
+            enabled when the sleep started), and light_end() looks at the bus
+            before the stack runs again.
+    @param  u
+            Receives what was changed, for sleepydog_rp_usb_light_end().
+*/
+/**************************************************************************/
+void sleepydog_rp_usb_light_begin(SleepyDogRPUsb *u) {
+  memset(u, 0, sizeof(*u));
+#if SD_USB_DEVICE
+  if (!tud_inited() || !sdUsbAttached()) {
+    return; // no device stack, or the sketch detached it: leave it alone
+  }
+  u->wasAttached = true;
+  u->watched = true;
+  u->irqWasOn = irq_is_enabled(USBCTRL_IRQ);
+  irq_set_enabled(USBCTRL_IRQ, false);
+#endif
+}
+
+/**************************************************************************/
+/*!
+    @brief  After a light sleep. If the host reset the port while the device
+            slept, and it may have given up (the device still had an address,
+            or the sleep was at least SD_USB_HEAL_MIN_SLEEP_MS), the device
+            is detached, the stack handles the reset, and after
+            SD_USB_MIN_OFF_MS it is attached again: the host sees a clean
+            unplug and replug and enumerates afresh. Otherwise the USB
+            interrupt is simply given back.
+    @param  u
+            What sleepydog_rp_usb_light_begin() changed.
+    @param  sleptMs
+            How long the sleep was.
+*/
+/**************************************************************************/
+void sleepydog_rp_usb_light_end(SleepyDogRPUsb *u, uint32_t sleptMs) {
+#if SD_USB_DEVICE
+  if (!u->watched) {
+    return;
+  }
+  u->watched = false;
+  const bool missedReset =
+      (usb_hw->sie_status & USB_SIE_STATUS_BUS_RESET_BITS) &&
+      ((usb_hw->dev_addr_ctrl & USB_ADDR_ENDP_ADDRESS_BITS) ||
+       sleptMs >= SD_USB_HEAL_MIN_SLEEP_MS) &&
+      sdUsbAttached();
+  uint32_t offAtUs = 0;
+  if (missedReset) {
+    hw_clear_bits(&usb_hw->sie_ctrl, USB_SIE_CTRL_PULLUP_EN_BITS);
+    offAtUs = time_us_32();
+  }
+  // the stack now handles the reset (address 0, unmounted) while detached
+  irq_set_enabled(USBCTRL_IRQ, u->irqWasOn);
+  if (missedReset) {
+    sdUsbHoldOff(offAtUs);
+    hw_set_bits(&usb_hw->sie_ctrl, USB_SIE_CTRL_PULLUP_EN_BITS);
+  }
+#else
+  (void)u;
+  (void)sleptMs;
 #endif
 }
 
