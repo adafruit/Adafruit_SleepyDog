@@ -94,10 +94,11 @@ enum SleepyDogError {
    * pull-up */
   SLEEPYDOG_ERR_PULLDOWN_ERRATA = -105,
   SLEEPYDOG_ERR_TOO_SHORT = -106, ///< deep sleep shorter than 10 ms
-  /*! RP2350 deep sleep: a wake pin is already at its wake level */
+  /*! deep sleep: the wake pin is already at its wake level, or already past
+   * the edge (high for RISING, low for FALLING) */
   SLEEPYDOG_ERR_PIN_ACTIVE = -107,
-  /*! RP2350 deep sleep: RISING needs a pin that idles low, FALLING one that
-   * idles high */
+  /*! no longer returned: a pull doesn't decide where a pin idles (a switch to
+   * GND idles low with a pull-up), SLEEPYDOG_ERR_PIN_ACTIVE checks the pin */
   SLEEPYDOG_ERR_IDLE_EDGE = -108
 };
 

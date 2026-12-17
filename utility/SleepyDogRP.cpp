@@ -94,7 +94,7 @@ const char *sleepydog_rp_error_string(int rc) {
   case SLEEPYDOG_ERR_TOO_SHORT:
     return "deep sleep must be at least 10 ms";
   case SLEEPYDOG_ERR_PIN_ACTIVE:
-    return "a wake pin is already at its wake level";
+    return "the wake pin is already at its wake level, or past the edge";
   case SLEEPYDOG_ERR_IDLE_EDGE:
     return "RP2350 deep sleep: RISING needs a pin that idles low, FALLING one "
            "that idles high";
@@ -243,18 +243,6 @@ static int sdCheck(const SleepyDogRPRequest &r) {
 #if PICO_RP2350
     if (timer && r.durationMs < PICO_LOW_POWER_MIN_PSTATE_TIME_MS) {
       return SLEEPYDOG_ERR_TOO_SHORT;
-    }
-    // An edge wake fires as soon as it is armed if the pin is already past the
-    // edge, so RISING can't work on a pin that idles high, nor FALLING on one
-    // that idles low
-    if (pin) {
-      const bool keep = r.pull == SLEEPYDOG_PULL_KEEP;
-      if ((r.wakeOn == RISING && (r.pull == SLEEPYDOG_PULL_UP ||
-                                  (keep && gpio_is_pulled_up(r.wakePin)))) ||
-          (r.wakeOn == FALLING && (r.pull == SLEEPYDOG_PULL_DOWN ||
-                                   (keep && gpio_is_pulled_down(r.wakePin))))) {
-        return SLEEPYDOG_ERR_IDLE_EDGE;
-      }
     }
 #else
     // RP2040 deep sleep wakes on a pin only: a timed dormant needs an
@@ -457,6 +445,7 @@ static void __attribute__((constructor)) sdCaptureDeepWake(void) {
 #define SD_REC_MAGIC 0x5D040000u
 #define SD_REC_MAGIC_MASK 0xFFFF0000u
 #define SD_REC_ARMED 0x1u
+#define SD_REC_WOKEN 0x2u // set only once dormant has returned on the pin
 #define SD_REC_PIN_SHIFT 8
 
 // Deep sleep on RP2040: dormant until the pin (oscillators stopped, unused
@@ -464,6 +453,18 @@ static void __attribute__((constructor)) sdCaptureDeepWake(void) {
 // like deep sleep elsewhere (and never resumes an Adafruit TinyUSB stack in
 // place).  Only returns on error.
 static int sdDeepRP2040(const SleepyDogRPRequest &r) {
+  // With the pin already at its wake level, or already past the armed edge,
+  // dormant returns at once: the board would reboot and sleep again in a loop.
+  // Edges included: measured on a Pico W, RISING with the pin high and
+  // FALLING with it low both wake at once, as on the RP2350.
+  bool edge = false, high = false;
+  sdMapMode(r.wakeOn, &edge, &high);
+  (void)edge;
+  busy_wait_us_32(100); // the pull may have been set just now
+  if (gpio_get(r.wakePin) == high) {
+    sdSetResult(SLEEPYDOG_ERR_PIN_ACTIVE, SLEEPYDOG_WAKE_NONE, 0);
+    return SLEEPYDOG_ERR_PIN_ACTIVE;
+  }
   uint64_t keep = r.keepPins;
 #if defined(PICO_CYW43_SUPPORTED)
   // WL_ON keeps driving the (powered-off) WiFi chip's enable low instead of
@@ -477,6 +478,7 @@ static int sdDeepRP2040(const SleepyDogRPRequest &r) {
   LowPower.setPinRestore(false); // rebooting anyway: leave them parked
   const int rc = LowPower.dormantUntilPin((pin_size_t)r.wakePin, r.wakeOn);
   if (rc == 0) {
+    watchdog_hw->scratch[0] |= SD_REC_WOKEN;
     watchdog_reboot(0, 0, 10);
     while (true) {
       tight_loop_contents();
@@ -493,15 +495,17 @@ static int sdDeepRP2040(const SleepyDogRPRequest &r) {
 
 // Runs before setup(): if this boot is SleepyDog's reboot after an RP2040
 // deep sleep, report a pin wake (no clock runs while dormant, so the slept
-// time is unknown).  Accepted only after a watchdog reboot, cleared once read.
+// time is unknown).  Accepted only if dormant returned on the pin (the WOKEN
+// flag, set just before the reboot) and the reset really was a watchdog one,
+// so no other reset is reported as a pin wake.  Cleared once read.
 static void __attribute__((constructor)) sdCaptureDeepWake(void) {
   const uint32_t rec = watchdog_hw->scratch[0];
   if ((rec & SD_REC_MAGIC_MASK) != SD_REC_MAGIC || !(rec & SD_REC_ARMED)) {
     return;
   }
   watchdog_hw->scratch[0] = 0;
-  if (!watchdog_hw->reason) {
-    return; // power-on / RUN reset since: not a deep sleep wake
+  if (!(rec & SD_REC_WOKEN) || !watchdog_hw->reason) {
+    return; // reset before the wake, or power-on / RUN reset since
   }
   s_reason = SLEEPYDOG_WAKE_DEEP_PIN;
   s_sleptMs = SLEEPYDOG_SLEPT_UNKNOWN;
