@@ -62,8 +62,8 @@ void WatchdogRP2040::disable() {
             host-mode builds on cores before 6.5.0 it is sleep_ms().
     @param    maxPeriodMS
               Time to sleep, in millis. 0 or less returns at once.
-    @return The period (in milliseconds) that the hardware was asleep, 0 if
-            it did not sleep.
+    @return The time slept in ms (also when it fell back to sleep_ms()), 0
+            for 0 or less.
 */
 /**************************************************************************/
 int WatchdogRP2040::sleep(int maxPeriodMS) {

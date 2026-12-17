@@ -628,9 +628,10 @@ bool sleepydog_rp_persist(uint32_t *words, uint8_t count, bool write) {
             Watchdog.sleep() is on ESP32. The watchdog is paused and
             re-armed, and USB is handled as for lightSleep(): a sleep of up
             to 10 s keeps the device attached (with the post-wake repair), a
-            longer one detaches it for the sleep. Falls back to a plain
-            sleep_ms() if the sleep is refused (FreeRTOS), so it never
-            returns early.
+            longer one detaches it for the sleep. Like any light sleep it
+            masks every other interrupt and idles core 1 until the wake.
+            Falls back to a plain sleep_ms() if the sleep is refused
+            (FreeRTOS, or no free timer alarm), so it never returns early.
     @param  ms
             Time to sleep in ms; 0 or less returns at once.
     @return The time slept in ms.
