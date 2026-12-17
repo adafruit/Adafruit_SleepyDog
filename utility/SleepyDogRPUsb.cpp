@@ -137,7 +137,7 @@ static bool sdUsbAttached(void) {
  * never meets a device that doesn't answer: the COM port / drive goes away
  * and comes back after the wake. Shorter sleeps stay attached (with the
  * post-wake repair). 10 s: longer than the RP2040 watchdog maximum (8.4 s),
- * so the classic "Watchdog.sleep() up to the watchdog period" loop keeps its
+ * so a loop that light-sleeps up to the watchdog period keeps its
  * port; well below the 30 s Windows sleeps that passed 16/16 attached and
  * the ~40 s pin-only sleep after which Windows failed the port. Provisional. */
 #define SD_USB_LONG_SLEEP_MS 10000
