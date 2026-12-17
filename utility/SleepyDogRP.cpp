@@ -645,9 +645,24 @@ int sleepydog_rp_legacy_dormant(int pin, PinStatus mode, uint32_t ms) {
   const bool wdt = sdWdtPause();
   // Owned here rather than by the SDK, which brings the stack back up
   // attached (undoing a sketch's detach) and at once (an instant pin wake
-  // would be a sub-millisecond unplug)
-  SleepyDogRPUsb usb;
-  sleepydog_rp_usb_stop(&usb);
+  // would be a sub-millisecond unplug).  Only when the dormant will go
+  // ahead: LowPower / the SDK refuse a bad pin or mode, or a timed dormant
+  // shorter than the SDK's minimum, before they touch USB, and the host
+  // must not see an unplug for a sleep that never happens.
+  bool edge, high;
+#if PICO_RP2350
+  const bool goes =
+      pin >= 0 ? pin < (int)NUM_BANK0_GPIOS && sdMapMode(mode, &edge, &high)
+               : ms > PICO_LOW_POWER_MIN_DORMANT_TIME_MS;
+#else
+  // a timed RP2040 dormant needs an external clock, which LowPower lacks
+  const bool goes =
+      pin >= 0 && pin < (int)NUM_BANK0_GPIOS && sdMapMode(mode, &edge, &high);
+#endif
+  SleepyDogRPUsb usb = {};
+  if (goes) {
+    sleepydog_rp_usb_stop(&usb);
+  }
   const int rc = pin >= 0 ? LowPower.dormantUntilPin((pin_size_t)pin, mode)
                           : LowPower.dormantFor(ms);
   sleepydog_rp_usb_restart(&usb);
