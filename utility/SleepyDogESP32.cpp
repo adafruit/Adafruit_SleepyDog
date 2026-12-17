@@ -31,7 +31,7 @@
 
 #if defined(CONFIG_IDF_TARGET_ESP32) || defined(CONFIG_IDF_TARGET_ESP32S2) ||  \
     defined(CONFIG_IDF_TARGET_ESP32S3)
-#define SD_DEEP_RTCIO 1 // deep sleep wake through the RTC IO wakeup
+#define SDG_DEEP_RTCIO 1 // deep sleep wake through the RTC IO wakeup
 #include <driver/rtc_io.h>
 #include <soc/rtc_io_reg.h>
 #endif
@@ -41,7 +41,7 @@
 
 // Survives deep sleep: when it started, 0 = not asleep through SleepyDog
 static RTC_DATA_ATTR int64_t s_deepStartMs = 0;
-#if SD_DEEP_RTCIO
+#if SDG_DEEP_RTCIO
 // Survives deep sleep: pins armed and held for it
 static RTC_DATA_ATTR uint64_t s_deepPins = 0;
 #endif
@@ -105,7 +105,7 @@ int sleepydog_setup_wake_pin(int &pin, int when, SleepyDogPull pull) {
     return SLEEPYDOG_ERR_NO_PULL;
   }
 #endif
-#if SD_DEEP_RTCIO
+#if SDG_DEEP_RTCIO
   // A reset just before a deep sleep can leave the pad held
   if (rtc_gpio_is_valid_gpio((gpio_num_t)gpio)) {
     rtc_gpio_hold_dis((gpio_num_t)gpio);
@@ -158,7 +158,7 @@ static esp_err_t sdArmGpio(const SleepyDogPins &p) {
 
 // Arm the pins for deep sleep
 static esp_err_t sdArmDeep(const SleepyDogPins &p) {
-#if SD_DEEP_RTCIO
+#if SDG_DEEP_RTCIO
   s_deepPins = p.all();
   const esp_err_t err = sdArmGpio(p);
   // Hold the pads as they are: the pulls are lost in deep sleep otherwise, and
@@ -182,16 +182,16 @@ static esp_err_t sdArmDeep(const SleepyDogPins &p) {
   return err;
 #elif SOC_GPIO_SUPPORT_DEEPSLEEP_WAKEUP
 #if ESP_IDF_VERSION_MAJOR >= 6
-#define SD_DEEP_GPIO_WAKEUP esp_sleep_enable_gpio_wakeup_on_hp_periph_powerdown
+#define SDG_DEEP_GPIO_WAKEUP esp_sleep_enable_gpio_wakeup_on_hp_periph_powerdown
 #else
-#define SD_DEEP_GPIO_WAKEUP esp_deep_sleep_enable_gpio_wakeup
+#define SDG_DEEP_GPIO_WAKEUP esp_deep_sleep_enable_gpio_wakeup
 #endif
   esp_err_t err = ESP_OK;
   if (p.low) {
-    err = SD_DEEP_GPIO_WAKEUP(p.low, ESP_GPIO_WAKEUP_GPIO_LOW);
+    err = SDG_DEEP_GPIO_WAKEUP(p.low, ESP_GPIO_WAKEUP_GPIO_LOW);
   }
   if (p.high && !err) {
-    err = SD_DEEP_GPIO_WAKEUP(p.high, ESP_GPIO_WAKEUP_GPIO_HIGH);
+    err = SDG_DEEP_GPIO_WAKEUP(p.high, ESP_GPIO_WAKEUP_GPIO_HIGH);
   }
   return err;
 #else
@@ -208,7 +208,7 @@ static void sdDisarm(uint32_t ms, const SleepyDogPins &p) {
   }
   if (p.all()) {
     esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_GPIO);
-#if !SD_DEEP_RTCIO && SOC_PM_SUPPORT_EXT1_WAKEUP
+#if !SDG_DEEP_RTCIO && SOC_PM_SUPPORT_EXT1_WAKEUP
     esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_EXT1);
 #endif
   }
@@ -274,7 +274,7 @@ static void __attribute__((constructor)) sdCaptureDeepWake(void) {
   s_reason = (causes & (1UL << ESP_SLEEP_WAKEUP_TIMER))
                  ? SLEEPYDOG_WAKE_DEEP_TIMER
                  : SLEEPYDOG_WAKE_DEEP_PIN;
-#if SD_DEEP_RTCIO
+#if SDG_DEEP_RTCIO
   if (causes & (1UL << ESP_SLEEP_WAKEUP_GPIO)) {
     // numbered by RTC IO, which is not the GPIO number on the ESP32
     const uint32_t status =
