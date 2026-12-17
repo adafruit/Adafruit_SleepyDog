@@ -93,16 +93,13 @@ void WatchdogRP2350::setWakeCb(WakeCb cb) { _cb_wake = cb; }
 
 /**************************************************************************/
 /*!
-    @brief  Kept for compatibility. With arduino-pico >= 6.4.0 the clocks are
-            restored by the sleep call itself, so this only re-attaches USB
-            on boards where that applies.
+    @brief  Kept for compatibility; does nothing. With arduino-pico >= 6.4.0
+            the sleep call itself restores the clocks, and the USB device as
+            the sketch left it (attached, or detached if the sketch detached
+            it before the sleep).
 */
 /**************************************************************************/
-void WatchdogRP2350::resumeFromSleep() {
-#if defined(USBCON) && !defined(USE_TINYUSB)
-  USBDevice.attach();
-#endif
-}
+void WatchdogRP2350::resumeFromSleep() {}
 
 /**************************************************************************/
 /*!
@@ -126,8 +123,9 @@ long WatchdogRP2350::getSleepDuration() {
     @param  is_dormant
             false (default): light sleep, LowPower.sleepFor(); USB and a
             connected WiFi station survive it. true: dormant,
-            LowPower.dormantFor() (oscillators stopped, USB drops and
-            re-enumerates; at least 10 ms). Repeated dormant cycles in an
+            LowPower.dormantFor() (oscillators stopped; at least 10 ms).
+            USB drops for the dormant and comes back after it as the sketch
+            left it, see goToSleepUntilPin(). Repeated dormant cycles in an
             Adafruit TinyUSB build need Adafruit TinyUSB >= 3.8.0 (3.7.7, as
             bundled with core 6.4.0, panics on the 3rd wake).
 */
@@ -158,7 +156,13 @@ void WatchdogRP2350::goToSleepUntil(int max_period_ms, bool is_dormant) {
             the GPIO pin condition, then calls the wake callback and returns.
             The pin's pull is left as configured (set it with pinMode()
             first; RP2350-E9: use an external pull-down for a HIGH/RISING
-            wake). USB drops and re-enumerates after the wake.
+            wake). USB drops for the dormant (the host sees an unplug) and
+            comes back after it as the sketch left it: attached again (at
+            least 100 ms after it dropped, so the host sees a clean unplug
+            and re-enumerates), or still detached if the sketch detached it
+            before the call, for its own USB.connect() /
+            TinyUSBDevice.attach() afterwards. No USB handling is needed
+            around this call.
     @param  gpio_pin
             GPIO pin to monitor for wakeup.
     @param  edge

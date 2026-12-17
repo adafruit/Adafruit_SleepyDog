@@ -626,6 +626,12 @@ bool sleepydog_rp_persist(uint32_t *words, uint8_t count, bool write) {
 /*!
     @brief  Dormant that resumes in place, for the legacy RP2350 API
             (goToSleepUntil(ms, true), goToSleepUntilPin()). Watchdog paused.
+            USB: the device stack is torn down for the dormant (the host
+            sees an unplug) and brought back after it as the sketch left
+            it: attached again after at least 100 ms off, or still detached
+            if the sketch had detached it (USB.disconnect(),
+            TinyUSBDevice.detach()), so its own connect / attach after the
+            wake makes the host enumerate.
     @param  pin
             GPIO to wake on, or -1 for a timed dormant.
     @param  mode
@@ -637,8 +643,14 @@ bool sleepydog_rp_persist(uint32_t *words, uint8_t count, bool write) {
 /**************************************************************************/
 int sleepydog_rp_legacy_dormant(int pin, PinStatus mode, uint32_t ms) {
   const bool wdt = sdWdtPause();
+  // Owned here rather than by the SDK, which brings the stack back up
+  // attached (undoing a sketch's detach) and at once (an instant pin wake
+  // would be a sub-millisecond unplug)
+  SleepyDogRPUsb usb;
+  sleepydog_rp_usb_stop(&usb);
   const int rc = pin >= 0 ? LowPower.dormantUntilPin((pin_size_t)pin, mode)
                           : LowPower.dormantFor(ms);
+  sleepydog_rp_usb_restart(&usb);
   sdWdtResume(wdt);
   sdSetResult(rc, pin >= 0 ? SLEEPYDOG_WAKE_PIN : SLEEPYDOG_WAKE_TIMER,
               LowPower.lastSleepMs());
