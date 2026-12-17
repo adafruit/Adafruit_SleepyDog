@@ -246,6 +246,12 @@ void sleepydog_rp_usb_light_begin(SleepyDogRPUsb *u) {
     return;
   }
 #endif
+  if (get_core_num() != 0) {
+    // USBCTRL_IRQ belongs to core 0 (USB starts there) and irq_set_enabled()
+    // only reaches the calling core's NVIC: from core 1 the bus can't be
+    // watched, and core 0 handles any reset as soon as it is resumed
+    return;
+  }
   u->watched = true;
   u->irqWasOn = irq_is_enabled(USBCTRL_IRQ);
   irq_set_enabled(USBCTRL_IRQ, false);
