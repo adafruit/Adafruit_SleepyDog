@@ -28,7 +28,7 @@ struct SleepyDogRPUsb {
 
 void sleepydog_rp_usb_stop(SleepyDogRPUsb *u);
 void sleepydog_rp_usb_restart(SleepyDogRPUsb *u);
-void sleepydog_rp_usb_light_begin(SleepyDogRPUsb *u, bool untimed, uint32_t ms);
+void sleepydog_rp_usb_light_begin(SleepyDogRPUsb *u, bool untimed);
 void sleepydog_rp_usb_light_end(SleepyDogRPUsb *u, uint32_t sleptMs);
 
 #endif // SLEEPYDOG_RP_USB_H_

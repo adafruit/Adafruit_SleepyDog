@@ -132,16 +132,6 @@ static bool sdUsbAttached(void) {
  * short steps can still be enumerated. Provisional. */
 #define SD_USB_HEAL_MIN_SLEEP_MS 1000
 
-/*! A timed light sleep longer than this, or one with no timer at all (pin
- * only, unbounded), detaches the USB device for the whole sleep, so the host
- * never meets a device that doesn't answer: the COM port / drive goes away
- * and comes back after the wake. Shorter sleeps stay attached (with the
- * post-wake repair). 10 s: longer than the RP2040 watchdog maximum (8.4 s),
- * so a loop that light-sleeps up to the watchdog period keeps its
- * port; well below the 30 s Windows sleeps that passed 16/16 attached and
- * the ~40 s pin-only sleep after which Windows failed the port. Provisional. */
-#define SD_USB_LONG_SLEEP_MS 10000
-
 // Wait until the pull-up has been off for SD_USB_MIN_OFF_MS
 static void sdUsbHoldOff(uint32_t offAtUs) {
   while (time_us_32() - offAtUs < SD_USB_MIN_OFF_MS * 1000u) {
@@ -228,9 +218,11 @@ void sleepydog_rp_usb_restart(SleepyDogRPUsb *u) {
             enabled when the sleep started), and light_end() looks at the bus
             before the stack runs again.
 
-            A long sleep (no timer, or longer than SD_USB_LONG_SLEEP_MS) is
-            not watched but detached for its whole length instead, and so is
-            any sleep with the core's Pico SDK stack while no host is using
+            A light sleep with no timer (pin only, so unbounded) is not
+            watched but detached for its whole length instead, so the host
+            never meets a device that doesn't answer for an unknown time; a
+            timed sleep is bounded and stays attached. Any sleep is also
+            detached with the core's Pico SDK stack while no host is using
             the port (not connected, or suspended), when LowPower stops the
             USB clock. The pull-up bit is what tud_disconnect(),
             TinyUSBDevice.detach() and USB.disconnect() clear, on both
@@ -240,20 +232,17 @@ void sleepydog_rp_usb_restart(SleepyDogRPUsb *u) {
             Receives what was changed, for sleepydog_rp_usb_light_end().
     @param  untimed
             true if the sleep has no timer (wakes on a pin only).
-    @param  ms
-            The sleep's timer in ms (ignored if untimed).
 */
 /**************************************************************************/
-void sleepydog_rp_usb_light_begin(SleepyDogRPUsb *u, bool untimed,
-                                  uint32_t ms) {
+void sleepydog_rp_usb_light_begin(SleepyDogRPUsb *u, bool untimed) {
   memset(u, 0, sizeof(*u));
 #if SD_USB_DEVICE
   if (!tud_inited() || !sdUsbAttached()) {
     return; // no device stack, or the sketch detached it: leave it alone
   }
   u->wasAttached = true;
-  // Long sleep: the host would go unanswered for long enough to give up
-  bool detach = untimed || ms > SD_USB_LONG_SLEEP_MS;
+  // No timer: the host could go unanswered for any length of time
+  bool detach = untimed;
   bool holdOff = detach;
 #if defined(SD_USB_LIGHT_GATES_CLOCK)
   // LowPower makes the same test later, after core 1 is idled. tud_task()
@@ -286,7 +275,6 @@ void sleepydog_rp_usb_light_begin(SleepyDogRPUsb *u, bool untimed,
   irq_set_enabled(USBCTRL_IRQ, false);
 #else
   (void)untimed;
-  (void)ms;
 #endif
 }
 
