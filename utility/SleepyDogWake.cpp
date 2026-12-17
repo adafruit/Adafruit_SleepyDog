@@ -120,8 +120,7 @@ void SleepyDogWakeSetup::clearWakePins() {
             is reported here. Does not sleep.
 
             RP2040 deep sleep: pins only, it has no timer.
-            RP2350 deep sleep: at most 4 pins, timer at least 10 ms. RISING
-            can't be used with a pull-up, nor FALLING with a pull-down.
+            RP2350 deep sleep: at most 4 pins, timer at least 10 ms.
     @param  mode
             SLEEPYDOG_LIGHT: startSleep() returns after the wake.
             SLEEPYDOG_DEEP: the board restarts on wake, setup() runs again.
@@ -190,7 +189,7 @@ const char *sleepydog_error_string(int rc) {
     return "call enableWakeup() after the last addWakePin(), and check that "
            "it returns 0";
   case SLEEPYDOG_ERR_PIN_ACTIVE:
-    return "a wake pin is already at its wake level";
+    return "a wake pin is already at its wake level, or past its edge";
   case SLEEPYDOG_ERR_IDLE_EDGE:
     return "RP2350 deep sleep: RISING needs a pin that idles low, FALLING one "
            "that idles high";

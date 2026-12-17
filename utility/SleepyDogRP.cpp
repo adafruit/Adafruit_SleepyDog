@@ -213,16 +213,6 @@ int sleepydog_check_sleep(bool deep, uint32_t ms, const SleepyDogPins &pins) {
     if (ms && ms < PICO_LOW_POWER_MIN_PSTATE_TIME_MS) {
       return SLEEPYDOG_ERR_TOO_SHORT;
     }
-    // An edge wake fires as soon as it is armed if the pin is already past the
-    // edge, so RISING can't work on a pin that idles high, nor FALLING on one
-    // that idles low
-    for (uint64_t m = pins.rise | pins.fall; m; m &= m - 1) {
-      const uint pin = sdFirstPin(m);
-      if ((pins.rise >> pin) & 1 ? gpio_is_pulled_up(pin)
-                                 : gpio_is_pulled_down(pin)) {
-        return SLEEPYDOG_ERR_IDLE_EDGE;
-      }
-    }
 #else
     // RP2040 deep sleep wakes on pins only: a timed dormant needs an external
     // 32 kHz clock (dormantFor), which the Pico / Pico W lack
@@ -369,6 +359,16 @@ static int sdLight(const SleepyDogRPRequest &r) {
   return rc;
 }
 
+// Deep sleep with a pin already at its wake level, or already past its edge
+// (high for HIGH / RISING, low for LOW / FALLING), wakes at once: the RP2040
+// returns from dormant (measured on a Pico W, both edges) and the RP2350
+// refuses to power down (measured on a Fruit Jam)
+static bool sdPinsActive(const SleepyDogPins &p) {
+  busy_wait_us_32(100); // a pull may have been set just now
+  const uint64_t levels = gpio_get_all64();
+  return (levels & (p.high | p.rise)) || (~levels & (p.low | p.fall));
+}
+
 #if PICO_RP2350
 // Deep sleep: SDK power-down (Pstate) with everything but the always-on domain
 // off (the core's linker script keeps no persistent RAM).  Wakes by rebooting;
@@ -376,12 +376,7 @@ static int sdLight(const SleepyDogRPRequest &r) {
 static int sdDeepRP2350(const SleepyDogRPRequest &r) {
   const uint64_t pins = r.pins.all();
   const bool timer = r.durationMs > 0;
-  // Levels and edges alike: with the pin already there the wake fires as soon
-  // as it is armed, and the chip then refuses to power down
-  busy_wait_us_32(100); // a pull may have been set just now
-  const uint64_t levels = gpio_get_all64();
-  if ((levels & (r.pins.high | r.pins.rise)) ||
-      (~levels & (r.pins.low | r.pins.fall))) {
+  if (sdPinsActive(r.pins)) {
     sdSetResult(SLEEPYDOG_ERR_PIN_ACTIVE, SLEEPYDOG_WAKE_NONE, 0);
     return SLEEPYDOG_ERR_PIN_ACTIVE;
   }
@@ -506,6 +501,10 @@ static void __attribute__((constructor)) sdCaptureDeepWake(void) {
 // like deep sleep elsewhere (and never resumes an Adafruit TinyUSB stack in
 // place).  Only returns on error.
 static int sdDeepRP2040(const SleepyDogRPRequest &r) {
+  if (sdPinsActive(r.pins)) {
+    sdSetResult(SLEEPYDOG_ERR_PIN_ACTIVE, SLEEPYDOG_WAKE_NONE, 0);
+    return SLEEPYDOG_ERR_PIN_ACTIVE;
+  }
   uint64_t keep = r.keepPins;
 #if defined(PICO_CYW43_SUPPORTED)
   // WL_ON keeps driving the (powered-off) WiFi chip's enable low instead of

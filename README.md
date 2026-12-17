@@ -55,7 +55,7 @@ Light sleep can wake on any GPIO, and on any number of them. Deep sleep has limi
 
 To check a pin at compile time: `static_assert(SLEEPYDOG_IS_DEEP_PIN(2), "GPIO 2 can't wake deep sleep");`
 
-RP2350 deep sleep: no pin may be at its wake level, or past its edge, when the sleep starts; see *Wake pin* below.
+RP2040 and RP2350 deep sleep: no pin may be at its wake level, or past its edge, when the sleep starts; see *Wake pin* below.
 
 On ESP32xx `FALLING` is refused, but `RISING` can't be: it is the same value as `HIGH` there, and means `HIGH`. See the `MultiPinWake` example. The RP2040 / RP2350 requirements below apply here too.
 
@@ -124,7 +124,7 @@ Other calls:
 
 **Wake pin.**
 * The `pull` argument sets the pull without changing the pin's function. A UART RX pin can wake the board and stays a UART pin; add `SLEEPYDOG_KEEP_UART0` to receive the first byte intact. A pin that was never configured is made a GPIO input.
-* RP2350 deep sleep: the pin must not be at its wake level when the sleep starts, edges included, or the chip refuses to power down. That returns `SLEEPYDOG_ERR_PIN_ACTIVE`. `RISING` with a pull-up and `FALLING` with a pull-down can never work and return `SLEEPYDOG_ERR_IDLE_EDGE`.
+* Deep sleep, both chips: when the sleep starts, a pin must not be at its wake level or already past its edge (high for `RISING`, low for `FALLING`). It would wake at once (RP2040) or the chip would refuse to power down (RP2350), so the sleep returns `SLEEPYDOG_ERR_PIN_ACTIVE` instead. A door switch that wakes on `RISING` when it opens has to wait for the door to shut: light-sleep until the pin goes low, then deep-sleep.
 * A BOOT button that is also a GPIO (button 1 of a Fruit Jam) wakes an RP2350 deep sleep into the bootloader, because it is still held when the board restarts.
 * RP2350 erratum **E9**, before chip stepping A4: an internal pull-down with a `HIGH` / `RISING` wake is unreliable, because the pin latches near 2 V. SleepyDog refuses it on those chips with `SLEEPYDOG_ERR_PULLDOWN_ERRATA`; that includes an unconfigured RP2350 pin, which resets with its pull-down on. Use an external pull-down with `SLEEPYDOG_PULL_NONE`, or a pull-up with `LOW` / `FALLING`.
 
