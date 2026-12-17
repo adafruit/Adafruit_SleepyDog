@@ -624,6 +624,38 @@ bool sleepydog_rp_persist(uint32_t *words, uint8_t count, bool write) {
 
 /**************************************************************************/
 /*!
+    @brief  Watchdog.sleep() on RP: a light sleep with a timer, as
+            Watchdog.sleep() is on ESP32. The watchdog is paused and
+            re-armed, and USB is handled as for lightSleep(): a sleep of up
+            to 10 s keeps the device attached (with the post-wake repair), a
+            longer one detaches it for the sleep. Falls back to a plain
+            sleep_ms() if the sleep is refused (FreeRTOS), so it never
+            returns early.
+    @param  ms
+            Time to sleep in ms; 0 or less returns at once.
+    @return The time slept in ms.
+*/
+/**************************************************************************/
+int sleepydog_rp_watchdog_sleep(int ms) {
+  if (ms <= 0) {
+    return 0;
+  }
+  SleepyDogRPRequest r = {false,
+                          (uint32_t)ms,
+                          -1,
+                          LOW,
+                          SLEEPYDOG_PULL_KEEP,
+                          SLEEPYDOG_RADIO_IGNORE,
+                          0,
+                          0};
+  if (sleepydog_rp_sleep(r) != SLEEPYDOG_OK) {
+    sleep_ms((uint32_t)ms);
+  }
+  return ms;
+}
+
+/**************************************************************************/
+/*!
     @brief  Dormant that resumes in place, for the legacy RP2350 API
             (goToSleepUntil(ms, true), goToSleepUntilPin()). Watchdog paused.
             USB: the device stack is torn down for the dormant (the host
@@ -720,6 +752,23 @@ bool sleepydog_rp_persist(uint32_t *words, uint8_t count, bool write) {
   (void)count;
   (void)write;
   return false;
+}
+
+/**************************************************************************/
+/*!
+    @brief  Watchdog.sleep() without the LowPower engine (core < 6.4.0,
+            TinyUSB host mode on core < 6.5.0): sleep_ms(), as before.
+    @param  ms
+            Time to sleep in ms; 0 or less returns at once.
+    @return The time slept in ms.
+*/
+/**************************************************************************/
+int sleepydog_rp_watchdog_sleep(int ms) {
+  if (ms <= 0) {
+    return 0;
+  }
+  sleep_ms((uint32_t)ms);
+  return ms;
 }
 
 /**************************************************************************/
