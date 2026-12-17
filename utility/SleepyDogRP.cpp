@@ -13,6 +13,7 @@
 #if defined(ARDUINO_ARCH_RP2040)
 
 #include "SleepyDogRP.h"
+#include "SleepyDogRPUsb.h"
 #include <hardware/gpio.h>
 #include <hardware/structs/watchdog.h>
 #include <hardware/sync.h>
@@ -303,12 +304,16 @@ static void sdSetupPin(const SleepyDogRPRequest &r) {
   gpio_set_input_enabled(pin, true);
 }
 
-// Light sleep: LowPower resumes in place and never parks pins
+// Light sleep: LowPower resumes in place and never parks pins.  A timed
+// sleep keeps the USB device attached, a pin-only one detaches it; see
+// sleepydog_rp_usb_light_begin().
 static int sdLight(const SleepyDogRPRequest &r) {
   const bool pin = r.wakePin >= 0;
   const bool timer = r.durationMs > 0;
   LowPower.keepRunning(r.keepRunning);
   const bool wdt = sdWdtPause();
+  SleepyDogRPUsb usb;
+  sleepydog_rp_usb_light_begin(&usb, pin && !timer);
   int rc;
   if (pin && timer) {
     rc = LowPower.sleepUntilPin((pin_size_t)r.wakePin, r.wakeOn, r.durationMs);
@@ -318,6 +323,8 @@ static int sdLight(const SleepyDogRPRequest &r) {
     rc = LowPower.sleepFor(r.durationMs);
   }
   LowPower.keepRunning(0);
+  // before the watchdog is re-armed: this may hold USB off for 100 ms
+  sleepydog_rp_usb_light_end(&usb, LowPower.lastSleepMs());
   sdWdtResume(wdt);
   sdSetResult(rc,
               LowPower.wakeReason() == LowPowerClass::WAKE_PIN
@@ -357,6 +364,11 @@ static int sdDeepRP2350(const SleepyDogRPRequest &r) {
   powman_hw->scratch[1] = r.durationMs;
   powman_hw->scratch[2] = (uint32_t)powman_timer_get_ms();
 
+  // USB device stack down first (the SDK would do it too, but leave it down
+  // if the power-down is refused); core 1 is still running, so the USB lock
+  // can be taken
+  SleepyDogRPUsb usb;
+  sleepydog_rp_usb_stop(&usb);
   const bool core1 = setup1 || loop1;
   if (core1) {
     rp2040.idleOtherCore();
@@ -381,7 +393,7 @@ static int sdDeepRP2350(const SleepyDogRPRequest &r) {
   const uint32_t pending = powman_hw->current_pwrup_req;
   powman_disable_all_wakeups();
   if (rc == PICO_ERROR_PRECONDITION_NOT_MET && pending) {
-    // The pin or the timer fired on the way down. USB is off by now: restart,
+    // The pin or the timer fired on the way down. USB is down by now: restart,
     // as after any other deep sleep wake
     powman_hw->scratch[0] = SDG_REC_MAGIC | SDG_REC_ARMED | SDG_REC_EARLY |
                             (pending << SDG_REC_CAUSE_SHIFT);
@@ -392,10 +404,13 @@ static int sdDeepRP2350(const SleepyDogRPRequest &r) {
   }
   restore_interrupts(irqs);
   powman_hw->scratch[0] = 0;
-  sdWdtResume(wdt);
   if (core1) {
     rp2040.resumeOtherCore();
   }
+  // Refused: USB back as it was (before the watchdog is re-armed: this may
+  // hold the pull-up off for up to 100 ms)
+  sleepydog_rp_usb_restart(&usb);
+  sdWdtResume(wdt);
   if (!rc) {
     rc = PICO_ERROR_GENERIC;
   }
@@ -451,8 +466,9 @@ static void __attribute__((constructor)) sdCaptureDeepWake(void) {
 
 // Deep sleep on RP2040: dormant until the pin (oscillators stopped, unused
 // pins parked in a low-leakage state), then a watchdog reboot, so it behaves
-// like deep sleep elsewhere (and never resumes an Adafruit TinyUSB stack in
-// place).  Only returns on error.
+// like deep sleep elsewhere.  The USB device stack is torn down first, so the
+// SDK does not bring it back up (D+ pull-up on, the host sees an attach)
+// between the wake and the reboot.  Only returns on error.
 static int sdDeepRP2040(const SleepyDogRPRequest &r) {
   // With the pin already at its wake level, or already past the armed edge,
   // dormant returns at once: the board would reboot and sleep again in a loop.
@@ -475,6 +491,8 @@ static int sdDeepRP2040(const SleepyDogRPRequest &r) {
   watchdog_hw->scratch[0] = SDG_REC_MAGIC | SDG_REC_ARMED |
                             ((uint32_t)r.wakePin << SDG_REC_PIN_SHIFT);
   const bool wdt = sdWdtPause();
+  SleepyDogRPUsb usb;
+  sleepydog_rp_usb_stop(&usb);
   LowPower.keepPins(keep);
   LowPower.setPinRestore(false); // rebooting anyway: leave them parked
   const int rc = LowPower.dormantUntilPin((pin_size_t)r.wakePin, r.wakeOn);
@@ -489,6 +507,7 @@ static int sdDeepRP2040(const SleepyDogRPRequest &r) {
   LowPower.setPinRestore(true);
   LowPower.keepPins(0);
   watchdog_hw->scratch[0] = 0;
+  sleepydog_rp_usb_restart(&usb);
   sdWdtResume(wdt);
   sdSetResult(rc, SLEEPYDOG_WAKE_NONE, 0);
   return rc;
@@ -608,6 +627,12 @@ bool sleepydog_rp_persist(uint32_t *words, uint8_t count, bool write) {
 /*!
     @brief  Dormant that resumes in place, for the legacy RP2350 API
             (goToSleepUntil(ms, true), goToSleepUntilPin()). Watchdog paused.
+            USB: the device stack is torn down for the dormant (the host
+            sees an unplug) and brought back after it as the sketch left
+            it: attached again after at least 100 ms off, or still detached
+            if the sketch had detached it (USB.disconnect(),
+            TinyUSBDevice.detach()), so its own connect / attach after the
+            wake makes the host enumerate.
     @param  pin
             GPIO to wake on, or -1 for a timed dormant.
     @param  mode
@@ -619,8 +644,29 @@ bool sleepydog_rp_persist(uint32_t *words, uint8_t count, bool write) {
 /**************************************************************************/
 int sleepydog_rp_legacy_dormant(int pin, PinStatus mode, uint32_t ms) {
   const bool wdt = sdWdtPause();
+  // Owned here rather than by the SDK, which brings the stack back up
+  // attached (undoing a sketch's detach) and at once (an instant pin wake
+  // would be a sub-millisecond unplug).  Only when the dormant will go
+  // ahead: LowPower / the SDK refuse a bad pin or mode, or a timed dormant
+  // shorter than the SDK's minimum, before they touch USB, and the host
+  // must not see an unplug for a sleep that never happens.
+  bool edge, high;
+#if PICO_RP2350
+  const bool goes =
+      pin >= 0 ? pin < (int)NUM_BANK0_GPIOS && sdMapMode(mode, &edge, &high)
+               : ms > PICO_LOW_POWER_MIN_DORMANT_TIME_MS;
+#else
+  // a timed RP2040 dormant needs an external clock, which LowPower lacks
+  const bool goes =
+      pin >= 0 && pin < (int)NUM_BANK0_GPIOS && sdMapMode(mode, &edge, &high);
+#endif
+  SleepyDogRPUsb usb = {};
+  if (goes) {
+    sleepydog_rp_usb_stop(&usb);
+  }
   const int rc = pin >= 0 ? LowPower.dormantUntilPin((pin_size_t)pin, mode)
                           : LowPower.dormantFor(ms);
+  sleepydog_rp_usb_restart(&usb);
   sdWdtResume(wdt);
   sdSetResult(rc, pin >= 0 ? SLEEPYDOG_WAKE_PIN : SLEEPYDOG_WAKE_TIMER,
               LowPower.lastSleepMs());

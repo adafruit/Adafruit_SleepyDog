@@ -98,9 +98,15 @@ From the arduino-pico [WiFi docs](https://github.com/earlephilhower/arduino-pico
 * Sockets and servers do not survive `powerOff()`; a static IP is kept.
 * Bluetooth stops too and must be restarted.
 
-**USB and Serial.**
-* Light sleep keeps the USB connection while a host uses it.
-* Deep sleep and dormant drop USB, and the host re-enumerates about 0.6 s after the wake. Output printed just before the sleep, or in the first second after the wake, can be lost. Before a deep sleep call `Serial.flush()` and `yield()` for about 5 ms.
+**USB and Serial.** SleepyDog handles the native USB port around a sleep, so a sketch normally needs no USB code there. It can't make a sleeping board answer the host, though (see the limits below).
+* A light sleep with no timer (`lightSleepUntilPin(pin, mode)` without a timeout) detaches USB for the whole sleep, because it can last any length of time: the host sees an unplug, and the device is attached again on the wake (at least 100 ms after it left) and enumerates. The COM port (and a drive) disappears and comes back around each such sleep. Some terminal programs (e.g. PuTTY) don't reopen a port that came back; the Arduino IDE 2 serial monitor does.
+* A light sleep with a timer keeps the USB connection while a host uses it, but nothing answers the host until the wake. A serial monitor opening the port, or an upload's 1200-baud reset, waits for the wake. To reflash a board in a long sleep, use BOOTSEL / RUN.
+* If the host resets the port during a timed light sleep, it may give up on the device. SleepyDog then detaches the device after the wake and attaches it again 100 ms later, so the host enumerates it afresh; Serial is away for about a second. That happens when the device already had an address, or when the sleep lasted 1 s or more.
+* With the core's Pico SDK USB stack, light sleep stops the USB clock while no host is using the port (none connected, or the PC asleep), on RP2040 and on the RP2350 Arm cores. The device is then detached for the sleep and attached again after it.
+* Deep sleep and dormant drop USB (the host sees an unplug), and the host re-enumerates about 0.6 s after the wake. Output printed just before the sleep, or in the first second after the wake, can be lost. Before a deep sleep, call `Serial.flush()` and `yield()` for about 5 ms.
+* SleepyDog only re-attaches what it detached itself. A device the sketch detached (`TinyUSBDevice.detach()`, `USB.disconnect()`) stays detached until the sketch attaches it again.
+* SleepyDog never waits for the host to enumerate. After a wake, wait for `Serial` (or `TinyUSBDevice.mounted()`) with a timeout, and feed the watchdog meanwhile if it is enabled.
+* Limits: a host enumerates a device only while it is awake. A sketch that sleeps almost all the time in short sleeps (e.g. `lightSleep(500)` with a few ms awake) may never be enumerated, and Windows can then report it as a failed device. Stay awake for about a second after the wake if USB matters. The post-wake repair only works for sleeps called from core 0.
 * A board in deep sleep cannot be reflashed until it wakes or is reset (RUN / BOOTSEL).
 
 **Adafruit TinyUSB.** Repeated dormant cycles that resume in place (the legacy `goToSleepUntil(ms, true)` and `goToSleepUntilPin()`) need Adafruit TinyUSB **3.8.0** or newer; 3.7.7, bundled with core 6.4.0, panics on the 3rd wake. Deep sleep reboots after every wake, so it is not affected.

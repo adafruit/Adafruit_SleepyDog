@@ -4,6 +4,13 @@
 // or 30 seconds have passed, whichever comes first. The sketch resumes right
 // after Watchdog.lightSleepUntilPin() and wakeReason() says which one it was.
 //
+// USB: with a timeout, as here, the device stays attached through the sleep
+// (nothing answers the host until the wake). Without a timeout (pin only) USB
+// is detached for the whole sleep: the COM port disappears and comes back
+// after the wake, and some terminal programs don't reopen it by themselves
+// (the Arduino IDE 2 serial monitor does). The sketch waits up to 2 s for the
+// port after the wake before printing, in case it was re-enumerated.
+//
 // Pico W / Pico 2 W: the on-board LED is wired to the WiFi chip, so blinking it
 // keeps that chip powered (about 15 mA more while asleep on a Pico 2 W). See
 // RPSleepWiFi for powering it off.
@@ -76,6 +83,11 @@ void loop() {
     Serial.print(" ");
     Serial.println(Watchdog.sleepErrorString(rc));
     return;
+  }
+  // If USB was detached or re-enumerated, give the host a moment to
+  // enumerate the port again and the terminal to reopen it
+  for (uint32_t t0 = millis(); !Serial && millis() - t0 < 2000;) {
+    delay(10);
   }
   uint32_t sleptMs = 0;
   int why = Watchdog.wakeReason(&sleptMs);

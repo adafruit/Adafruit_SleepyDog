@@ -2,7 +2,7 @@
 //
 // Legacy RP2350 sleep API: Watchdog.goToSleepUntil(ms) is a light sleep (the
 // sketch resumes where it stopped), Watchdog.goToSleepUntil(ms, true) a
-// dormant sleep (lower power, USB drops and re-enumerates).
+// dormant sleep (lower power, USB drops for the sleep and comes back).
 //
 // With arduino-pico >= 6.4.0 both run on the core's LowPower library: the
 // clocks come back by themselves (resumeFromSleep() is kept only for
@@ -21,8 +21,6 @@
 #include <Adafruit_SleepyDog.h>
 #if defined(USE_TINYUSB)
 #include <Adafruit_TinyUSB.h>
-#elif !defined(NO_USB)
-#include "USB.h"
 #endif
 
 static volatile bool awake;
@@ -57,13 +55,6 @@ void loop() {
   digitalWrite(LED_BUILTIN, LOW);
   Serial.flush();
 
-#if !defined(USE_TINYUSB) && !defined(NO_USB)
-  // Disconnect USB before sleeping so the host sees a clean unplug instead of
-  // a hung device, and (light sleep) the USB clocks can stop too. The
-  // Adafruit TinyUSB stack handles this itself.
-  USB.disconnect();
-#endif
-
   // Light sleep for 5 seconds
   Watchdog.goToSleepUntil(5000);
   // Uncomment the line below (and comment the line above) to enter Dormant
@@ -78,11 +69,11 @@ void loop() {
   // NOTE: on cores older than 6.4.0 this MUST be called to resume from sleep
   Watchdog.resumeFromSleep();
 
-#if !defined(USE_TINYUSB) && !defined(NO_USB)
-  // Reconnect USB: the host sees a normal plug-in and enumerates again
-  USB.connect();
-#endif
-  // Give the host a moment to open the port again, or the first lines are lost
+  // No USB handling is needed around the sleep: SleepyDog keeps the USB
+  // device in a state the host copes with (dormant: it drops and comes back;
+  // light sleep: it stays, and if the host reset the port meanwhile, the
+  // device re-enumerates). Give the host a moment to (re)open the port, or
+  // the first lines are lost.
   for (uint32_t t0 = millis(); !Serial && millis() - t0 < 2000;) {
     delay(10);
   }
