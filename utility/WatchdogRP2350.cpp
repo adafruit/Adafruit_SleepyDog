@@ -51,23 +51,24 @@ void WatchdogRP2350::disable() {
 
 /**************************************************************************/
 /*!
-    @brief  Puts the RP2350 into light sleep for a period of time.
-
-            With arduino-pico >= 6.4.0 this is a real low-power sleep
-            (LowPower.sleepFor(): clocks gated, PLLs stopped, the sketch
-            resumes where it stopped, RAM and pins kept). A watchdog
-            enabled with enable() is paused for the sleep and re-armed with
-            the same timeout afterwards. On older cores, with FreeRTOS or in
-            TinyUSB host-mode builds on cores before 6.5.0 it falls back to
-            sleep_ms().
+    @brief  Waits for a period of time: sleep_ms() (the core idles in WFE),
+            as in SleepyDog 1.8.4. Not a low-power sleep: USB keeps working,
+            and a watchdog enabled with enable() keeps running, so sleeping
+            longer than its timeout resets the board. For a low-power sleep
+            use lightSleep(ms).
     @param    maxPeriodMS
-              Time to sleep the RP2350, in millis. 0 returns at once.
-    @return The period (in milliseconds) that the hardware was asleep, 0 if
-            it did not sleep.
+              Time to wait, in millis. 0 or less returns at once.
+    @return The period (in milliseconds) waited, 0 if it did not wait.
 */
 /**************************************************************************/
 int WatchdogRP2350::sleep(int maxPeriodMS) {
-  return sleepydog_rp_watchdog_sleep(maxPeriodMS);
+  if (maxPeriodMS <= 0)
+    return 0;
+
+  // perform a lower power (WFE) sleep (pico-core calls sleep_ms(sleepTime))
+  sleep_ms(maxPeriodMS);
+
+  return maxPeriodMS;
 }
 
 /**************************************************************************/

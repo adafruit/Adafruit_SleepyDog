@@ -605,34 +605,6 @@ bool sleepydog_rp_persist(uint32_t *words, uint8_t count, bool write) {
 
 /**************************************************************************/
 /*!
-    @brief  Watchdog.sleep() on RP: a light timer sleep. Falls back to a plain
-            sleep_ms() if LowPower refuses (FreeRTOS), so it never returns
-            early.
-    @param  ms
-            Time to sleep in ms; 0 or less returns at once.
-    @return The time slept in ms.
-*/
-/**************************************************************************/
-int sleepydog_rp_watchdog_sleep(int ms) {
-  if (ms <= 0) {
-    return 0;
-  }
-  SleepyDogRPRequest r = {false,
-                          (uint32_t)ms,
-                          -1,
-                          LOW,
-                          SLEEPYDOG_PULL_KEEP,
-                          SLEEPYDOG_RADIO_IGNORE,
-                          0,
-                          0};
-  if (sleepydog_rp_sleep(r) != SLEEPYDOG_OK) {
-    sleep_ms((uint32_t)ms);
-  }
-  return ms;
-}
-
-/**************************************************************************/
-/*!
     @brief  Dormant that resumes in place, for the legacy RP2350 API
             (goToSleepUntil(ms, true), goToSleepUntilPin()). Watchdog paused.
     @param  pin
@@ -702,23 +674,6 @@ bool sleepydog_rp_persist(uint32_t *words, uint8_t count, bool write) {
   (void)count;
   (void)write;
   return false;
-}
-
-/**************************************************************************/
-/*!
-    @brief  Watchdog.sleep() without the LowPower engine: busy sleep_ms(),
-            as before.
-    @param  ms
-            Time to sleep in ms; 0 or less returns at once.
-    @return The time slept in ms.
-*/
-/**************************************************************************/
-int sleepydog_rp_watchdog_sleep(int ms) {
-  if (ms <= 0) {
-    return 0;
-  }
-  sleep_ms((uint32_t)ms);
-  return ms;
 }
 
 /**************************************************************************/

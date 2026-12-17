@@ -127,7 +127,6 @@ bool sleepydog_rp_persist(uint32_t *words, uint8_t count, bool write);
 const char *sleepydog_rp_error_string(int rc);
 bool sleepydog_rp_radio_on(void);
 void sleepydog_rp_wdt_note(int timeoutMs);
-int sleepydog_rp_watchdog_sleep(int ms);
 int sleepydog_rp_legacy_dormant(int pin, PinStatus mode, uint32_t ms);
 
 #endif // SLEEPYDOG_RP_H_
